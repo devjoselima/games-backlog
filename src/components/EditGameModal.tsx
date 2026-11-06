@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -60,6 +60,7 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
   });
   const [loadingTime, setLoadingTime] = useState(false);
   const [loadingTrophies, setLoadingTrophies] = useState(false);
+  const wasOpenRef = useRef(false);
   const queryClient = useQueryClient();
 
   const showTrophiesSection =
@@ -93,7 +94,7 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
     if (needTime && details.tempo_zerar === null && details.tempo_platinar === null) {
       setLoadingTime(true);
     }
-    if (needAch && details.trofeus_totais === null) {
+    if (needAch) {
       setLoadingTrophies(true);
     }
 
@@ -105,6 +106,7 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
           plataforma: plat || null,
           includeAchievements: needAch,
           needTimeToBeat: needTime,
+          forceRefreshAchievements: Boolean(opts.forceTrophies),
         },
       });
 
@@ -135,45 +137,49 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
   };
 
   useEffect(() => {
-    if (open) {
-      const initialForm = {
-        plataforma: jogo.plataforma || "",
-        status: jogo.status || "Zerado",
-        data_zerado: jogo.data_zerado || (jogo.ano_jogado && jogo.status !== "Platinado" ? `${jogo.ano_jogado}-01-01` : ""),
-        data_platinado:
-          jogo.data_platinado ||
-          (jogo.status === "Platinado"
-            ? (jogo.data_zerado || (jogo.ano_jogado ? `${jogo.ano_jogado}-01-01` : ""))
-            : ""),
-        nota: jogo.nota ? String(jogo.nota) : "",
-        horas_jogadas: jogo.horas_jogadas ? String(jogo.horas_jogadas) : "",
-      };
-      setForm(initialForm);
-      setDetails({
-        tempo_zerar: jogo.tempo_zerar ?? null,
-        tempo_platinar: jogo.tempo_platinar ?? null,
-        trofeus_obtidos: jogo.trofeus_obtidos ?? null,
-        trofeus_totais: jogo.trofeus_totais ?? null,
-        trofeus_psn: jogo.trofeus_psn ?? null,
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+
+    const initialForm = {
+      plataforma: jogo.plataforma || "",
+      status: jogo.status || "Zerado",
+      data_zerado:
+        jogo.data_zerado ||
+        (jogo.ano_jogado && jogo.status !== "Platinado" ? `${jogo.ano_jogado}-01-01` : ""),
+      data_platinado:
+        jogo.data_platinado ||
+        (jogo.status === "Platinado"
+          ? jogo.data_zerado || (jogo.ano_jogado ? `${jogo.ano_jogado}-01-01` : "")
+          : ""),
+      nota: jogo.nota ? String(jogo.nota) : "",
+      horas_jogadas: jogo.horas_jogadas ? String(jogo.horas_jogadas) : "",
+    };
+    setForm(initialForm);
+    setDetails({
+      tempo_zerar: jogo.tempo_zerar ?? null,
+      tempo_platinar: jogo.tempo_platinar ?? null,
+      trofeus_obtidos: jogo.trofeus_obtidos ?? null,
+      trofeus_totais: jogo.trofeus_totais ?? null,
+      trofeus_psn: jogo.trofeus_psn ?? null,
+    });
+
+    const needTime = jogo.tempo_zerar === null && jogo.tempo_platinar === null;
+    const canShowTrophies =
+      (initialForm.status === "Jogando" ||
+        initialForm.status === "Zerado" ||
+        initialForm.status === "Platinado") &&
+      (initialForm.plataforma === "PSN" || initialForm.plataforma === "Steam");
+
+    if (needTime || canShowTrophies) {
+      void fetchAndPersistDetails({
+        plataformaAtual: initialForm.plataforma,
+        statusAtual: initialForm.status,
+        forceTrophies: canShowTrophies,
       });
-
-      const needTime = jogo.tempo_zerar === null && jogo.tempo_platinar === null;
-      const canShowTrophies =
-        (initialForm.status === "Jogando" ||
-          initialForm.status === "Zerado" ||
-          initialForm.status === "Platinado") &&
-        (initialForm.plataforma === "PSN" || initialForm.plataforma === "Steam");
-      const needAch =
-        canShowTrophies &&
-        (jogo.trofeus_totais === null ||
-          (initialForm.plataforma === "PSN" && !jogo.trofeus_psn));
-
-      if (needTime || needAch) {
-        void fetchAndPersistDetails({
-          plataformaAtual: initialForm.plataforma,
-          statusAtual: initialForm.status,
-        });
-      }
     }
   }, [open, jogo]);
 
@@ -342,11 +348,11 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
                       if (val === "Platinado" && !form.data_platinado && form.data_zerado) {
                         set("data_platinado")(form.data_zerado);
                       }
-                      if (
-                        (val === "Jogando" || val === "Zerado" || val === "Platinado") &&
-                        details.trofeus_totais === null
-                      ) {
-                        void fetchAndPersistDetails({ statusAtual: val });
+                      if (val === "Jogando" || val === "Zerado" || val === "Platinado") {
+                        void fetchAndPersistDetails({
+                          statusAtual: val,
+                          forceTrophies: true,
+                        });
                       }
                     }}
                   >
@@ -400,7 +406,7 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  {loadingTrophies ? (
+                  {loadingTrophies && details.trofeus_totais === null ? (
                     <Skeleton className="h-4 w-24" />
                   ) : details.trofeus_totais !== null && details.trofeus_totais > 0 ? (
                     <span className="text-xs font-semibold text-foreground">
@@ -424,12 +430,12 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
                     className="rounded p-1 text-muted-foreground transition-colors hover:bg-surface hover:text-foreground disabled:opacity-50"
                     title="Atualizar progresso de troféus"
                   >
-                    <RefreshCw className={`h-3 w-3 ${loadingTrophies ? "animate-spin" : ""}`} />
+                    <RefreshCw className={`h-3 w-3 ${loadingTrophies ? "animate-spin text-ember" : ""}`} />
                   </button>
                 </div>
               </div>
 
-              {loadingTrophies ? (
+              {loadingTrophies && details.trofeus_totais === null ? (
                 <Skeleton className="mt-2 h-2 w-full rounded-full" />
               ) : (
                 details.trofeus_totais !== null &&
@@ -453,7 +459,7 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
               )}
 
               {/* Incremento I2: Quebra por raridade quando for PSN */}
-              {form.plataforma === "PSN" && !loadingTrophies && details.trofeus_psn && (
+              {form.plataforma === "PSN" && details.trofeus_psn && (
                 <div className="mt-2.5 grid grid-cols-4 gap-1.5">
                   <div className="flex items-center justify-between rounded border border-sky-400/20 bg-sky-500/10 px-2 py-1 text-[11px]">
                     <span className="flex items-center gap-1 font-medium text-sky-300" title="Platina">
