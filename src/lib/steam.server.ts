@@ -3,25 +3,57 @@ import { createServerFn } from "@tanstack/react-start";
 function normalizeName(name: string): string {
   let n = name.toLowerCase();
   n = n.replace(/grand theft auto/g, 'gta');
-  n = n.replace(/\bthe\b/g, '');
-  n = n.replace(/\bcomplete\b/g, '');
-  n = n.replace(/\bedition\b/g, '');
-  n = n.replace(/\bgoty\b/g, '');
+  n = n.replace(/\b(the|complete|edition|goty|remastered|director'?s\s*cut|full\s*burst|definitive)\b/g, '');
+  n = n.replace(/\bpart\s+i\b/g, 'part 1');
+  n = n.replace(/\bviii\b/g, '8');
+  n = n.replace(/\bvii\b/g, '7');
+  n = n.replace(/\bvi\b/g, '6');
   n = n.replace(/\biv\b/g, '4');
   n = n.replace(/\biii\b/g, '3');
   n = n.replace(/\bii\b/g, '2');
   n = n.replace(/\bv\b/g, '5');
-  n = n.replace(/\bvi\b/g, '6');
   return n.replace(/[^a-z0-9]/g, '');
 }
 
-function fuzzyMatch(localName: string, steamName: string): boolean {
+function normalizeMainTitle(name: string): string {
+  const mainPart = name.split(/\s*[:–—]\s*|\s+-\s+/)[0] || name;
+  return normalizeName(mainPart);
+}
+
+function extractNumbers(normalized: string): string {
+  return (normalized.match(/\d+/g) || []).join(',');
+}
+
+function scoreMatch(localName: string, steamName: string): number {
   const normLocal = normalizeName(localName);
   const normSteam = normalizeName(steamName);
-  if (normLocal === normSteam) return true;
-  if (normSteam.includes(normLocal) && normLocal.length > 3) return true;
-  if (normLocal.includes(normSteam) && normSteam.length > 3) return true;
-  return false;
+  if (!normLocal || !normSteam) return 0;
+  if (normLocal === normSteam) return 100;
+
+  const mainLocal = normalizeMainTitle(localName);
+  const mainSteam = normalizeMainTitle(steamName);
+  if (extractNumbers(mainLocal) !== extractNumbers(mainSteam)) {
+    return 0;
+  }
+
+  if (mainLocal && mainSteam && mainLocal === mainSteam) {
+    return 90 - Math.min(20, Math.abs(normLocal.length - normSteam.length));
+  }
+
+  if (
+    normLocal.length > 3 &&
+    normSteam.length > 3 &&
+    (normSteam.includes(normLocal) || normLocal.includes(normSteam))
+  ) {
+    if (extractNumbers(normLocal) !== extractNumbers(normSteam)) return 0;
+    const longer = normLocal.length >= normSteam.length ? normLocal : normSteam;
+    const shorter = normLocal.length >= normSteam.length ? normSteam : normLocal;
+    const idx = longer.indexOf(shorter);
+    const nextChar = longer[idx + shorter.length];
+    if (nextChar && /\d/.test(nextChar)) return 0;
+    return 60 - Math.min(40, Math.abs(normLocal.length - normSteam.length));
+  }
+  return 0;
 }
 
 export type SyncResult = {
@@ -66,7 +98,10 @@ export const syncSteamLibrary = createServerFn({ method: "POST" })
     const updates: SyncResult[] = [];
 
     for (const localGame of localGames) {
-      const match = steamGames.find((sg: any) => fuzzyMatch(localGame.nome, sg.name));
+      const candidates = steamGames
+        .filter((sg: any) => sg.name && scoreMatch(localGame.nome, sg.name) > 0)
+        .sort((a: any, b: any) => scoreMatch(localGame.nome, b.name) - scoreMatch(localGame.nome, a.name));
+      const match = candidates[0];
       if (!match) continue;
 
       const horasJogadas = Math.floor(match.playtime_forever / 60);

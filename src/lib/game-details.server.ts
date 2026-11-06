@@ -88,6 +88,7 @@ function normalizeGameName(name: string): string {
       /\b(the|complete|edition|goty|remastered|director'?s\s*cut|full\s*burst|definitive)\b/g,
       "",
     )
+    .replace(/\bpart\s+i\b/g, "part 1")
     .replace(/\bviii\b/g, "8")
     .replace(/\bvii\b/g, "7")
     .replace(/\bvi\b/g, "6")
@@ -98,15 +99,53 @@ function normalizeGameName(name: string): string {
     .replace(/[^a-z0-9]/g, "");
 }
 
-function matchesGameName(a: string, b: string): boolean {
+function normalizeMainTitle(name: string): string {
+  const mainPart = name.split(/\s*[:–—]\s*|\s+-\s+/)[0] || name;
+  return normalizeGameName(mainPart);
+}
+
+function extractNumbers(normalized: string): string {
+  return (normalized.match(/\d+/g) || []).join(",");
+}
+
+function scoreGameNameMatch(a: string, b: string): number {
   const na = normalizeGameName(a);
   const nb = normalizeGameName(b);
-  if (!na || !nb) return false;
-  if (na === nb) return true;
-  if (na.length > 3 && nb.length > 3 && (na.includes(nb) || nb.includes(na))) {
-    return true;
+  if (!na || !nb) return 0;
+
+  if (na === nb) return 100;
+
+  const mainA = normalizeMainTitle(a);
+  const mainB = normalizeMainTitle(b);
+
+  // Evita que sequências numeradas diferentes (ex: "Hotline Miami" vs "Hotline Miami 2") deem match
+  if (extractNumbers(mainA) !== extractNumbers(mainB)) {
+    return 0;
   }
-  return false;
+
+  if (mainA && mainB && mainA === mainB) {
+    return 90 - Math.min(20, Math.abs(na.length - nb.length));
+  }
+
+  if (na.length > 3 && nb.length > 3 && (na.includes(nb) || nb.includes(na))) {
+    if (extractNumbers(na) !== extractNumbers(nb)) {
+      return 0;
+    }
+    const longer = na.length >= nb.length ? na : nb;
+    const shorter = na.length >= nb.length ? nb : na;
+    const idx = longer.indexOf(shorter);
+    const nextChar = longer[idx + shorter.length];
+    if (nextChar && /\d/.test(nextChar)) {
+      return 0;
+    }
+    return 60 - Math.min(40, Math.abs(na.length - nb.length));
+  }
+
+  return 0;
+}
+
+function matchesGameName(a: string, b: string): boolean {
+  return scoreGameNameMatch(a, b) > 0;
 }
 
 function extractIgdbCoverId(imagem?: string | null): string | null {
@@ -407,13 +446,14 @@ let steamOwnedCache: { expiresAt: number; games: Array<{ appid: number; name?: s
 
 async function fetchPsnGameAchievements(
   nome: string,
+  bypassCache = false,
 ): Promise<GameModalDetails["achievements"]> {
   const npsso = getServerEnv("PSN_NPSSO");
   if (!npsso) return null;
 
   try {
     let titles: any[] = [];
-    if (psnTitlesCache && psnTitlesCache.expiresAt > Date.now()) {
+    if (!bypassCache && psnTitlesCache && psnTitlesCache.expiresAt > Date.now()) {
       titles = psnTitlesCache.titles;
     } else {
       const accessCode = await exchangeNpssoForAccessCode(npsso);
@@ -435,13 +475,12 @@ async function fetchPsnGameAchievements(
     );
     if (candidates.length === 0) return null;
 
-    // Prefer exact normalized match, then highest progress
+    // Prefer highest name match score, then highest progress
     candidates.sort((a, b) => {
-      const aExact =
-        normalizeGameName(a.trophyTitleName) === normalizeGameName(nome) ? 1 : 0;
-      const bExact =
-        normalizeGameName(b.trophyTitleName) === normalizeGameName(nome) ? 1 : 0;
-      if (aExact !== bExact) return bExact - aExact;
+      const scoreDiff =
+        scoreGameNameMatch(nome, b.trophyTitleName) -
+        scoreGameNameMatch(nome, a.trophyTitleName);
+      if (scoreDiff !== 0) return scoreDiff;
       return (b.progress ?? 0) - (a.progress ?? 0);
     });
 
@@ -529,9 +568,10 @@ async function fetchSteamGameAchievements(
       }
     }
 
-    let appid = steamGames.find(
-      (sg) => sg.name && matchesGameName(nome, sg.name),
-    )?.appid;
+    const matchedOwned = steamGames
+      .filter((sg) => sg.name && matchesGameName(nome, sg.name))
+      .sort((a, b) => scoreGameNameMatch(nome, b.name!) - scoreGameNameMatch(nome, a.name!));
+    let appid: number | undefined = matchedOwned[0]?.appid;
 
     if (!appid) {
       const searchRes = await fetch(
@@ -540,9 +580,10 @@ async function fetchSteamGameAchievements(
       if (searchRes.ok) {
         const searchData = await searchRes.json();
         const items: Array<{ id?: number; name?: string }> = searchData?.items || [];
-        const matchedItem =
-          items.find((it) => it.name && matchesGameName(nome, it.name)) ?? items[0];
-        appid = matchedItem?.id;
+        const matchedItems = items
+          .filter((it) => it.name && matchesGameName(nome, it.name))
+          .sort((a, b) => scoreGameNameMatch(nome, b.name!) - scoreGameNameMatch(nome, a.name!));
+        appid = matchedItems[0]?.id;
       }
     }
 
@@ -584,12 +625,14 @@ export const getGameModalDetails = createServerFn({ method: "GET" })
       plataforma?: string | null;
       includeAchievements?: boolean;
       needTimeToBeat?: boolean;
+      forceRefreshAchievements?: boolean;
     }) => ({
       nome: String(input?.nome ?? "").slice(0, 150),
       imagem: input?.imagem ? String(input.imagem).slice(0, 300) : null,
       plataforma: input?.plataforma ? String(input.plataforma).slice(0, 30) : null,
       includeAchievements: Boolean(input?.includeAchievements),
       needTimeToBeat: input?.needTimeToBeat !== false,
+      forceRefreshAchievements: Boolean(input?.forceRefreshAchievements),
     }),
   )
   .handler(async ({ data }): Promise<GameModalDetails> => {
@@ -607,7 +650,10 @@ export const getGameModalDetails = createServerFn({ method: "GET" })
 
     if (data.includeAchievements) {
       if (data.plataforma === "PSN") {
-        achievementsPromise = fetchPsnGameAchievements(nome);
+        achievementsPromise = fetchPsnGameAchievements(
+          nome,
+          data.forceRefreshAchievements,
+        );
       } else if (data.plataforma === "Steam") {
         achievementsPromise = fetchSteamGameAchievements(nome);
       }
