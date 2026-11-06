@@ -101,6 +101,7 @@ export type Database = {
           nome: string
           nota: number | null
           ordem: number | null
+          fila_posicao: number | null
           plataforma: string | null
           status: string
           tempo_zerar: number | null
@@ -123,6 +124,7 @@ export type Database = {
           nome: string
           nota?: number | null
           ordem?: number | null
+          fila_posicao?: number | null
           plataforma?: string | null
           status?: string
           tempo_zerar?: number | null
@@ -145,6 +147,7 @@ export type Database = {
           nome?: string
           nota?: number | null
           ordem?: number | null
+          fila_posicao?: number | null
           plataforma?: string | null
           status?: string
           tempo_zerar?: number | null

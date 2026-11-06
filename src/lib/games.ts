@@ -16,6 +16,7 @@ export type Game = {
   nota: number | null;
   horas_jogadas: number | null;
   ordem: number | null;
+  fila_posicao: number | null;
   created_at: string;
   imagem: string | null;
   tempo_zerar: number | null;
@@ -63,6 +64,7 @@ function mergeWithLocalDetails(rows: any[]): Game[] {
     return {
       ...g,
       data_platinado: g.data_platinado ?? null,
+      fila_posicao: g.fila_posicao ?? null,
       tempo_zerar: g.tempo_zerar ?? local?.tempo_zerar ?? null,
       tempo_platinar: g.tempo_platinar ?? local?.tempo_platinar ?? null,
       trofeus_obtidos: g.trofeus_obtidos ?? local?.trofeus_obtidos ?? null,
@@ -83,6 +85,46 @@ export async function saveGameDetailsToDb(
     .eq("id", gameId);
   if (error) {
     // Column might not be migrated on remote DB yet; local cache already holds the data
+  }
+}
+
+export const isBacklogStatus = (s: string) => s === "Quero jogar" || s === "Pausado";
+
+/** Jogos do backlog que estão na fila do usuário, ordenados por posição (#1 primeiro). */
+export function getBacklogQueue(list: Game[]): Game[] {
+  return list
+    .filter((g) => isBacklogStatus(g.status) && g.fila_posicao !== null && g.fila_posicao !== undefined)
+    .sort((a, b) => {
+      const diff = (a.fila_posicao as number) - (b.fila_posicao as number);
+      if (diff !== 0) return diff;
+      return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+    });
+}
+
+/** Jogos em andamento ("Jogando"), que sempre abrem a fila: mais horas jogadas primeiro. */
+export function getPlayingForQueue(list: Game[]): Game[] {
+  return list
+    .filter((g) => g.status === "Jogando")
+    .sort((a, b) => {
+      const ha = a.horas_jogadas !== null && a.horas_jogadas !== undefined ? Number(a.horas_jogadas) : -1;
+      const hb = b.horas_jogadas !== null && b.horas_jogadas !== undefined ? Number(b.horas_jogadas) : -1;
+      if (hb !== ha) return hb - ha;
+      return a.nome.localeCompare(b.nome, "pt-BR");
+    });
+}
+
+export async function updateQueuePositions(
+  updates: Array<{ id: string; fila_posicao: number | null }>,
+): Promise<void> {
+  if (updates.length === 0) return;
+  const results = await Promise.all(
+    updates.map(({ id, fila_posicao }) =>
+      supabase.from("jogos").update({ fila_posicao } as any).eq("id", id),
+    ),
+  );
+  const failed = results.find((r) => r.error);
+  if (failed?.error) {
+    throw failed.error;
   }
 }
 
@@ -107,13 +149,14 @@ export async function fetchGames(): Promise<Game[]> {
   const { data, error } = await supabase
     .from("jogos")
     .select(
-      "id, nome, genero, plataforma, status, ano_jogado, data_zerado, data_platinado, nota, horas_jogadas, ordem, created_at, imagem, tempo_zerar, tempo_platinar, trofeus_obtidos, trofeus_totais, trofeus_psn",
+      "id, nome, genero, plataforma, status, ano_jogado, data_zerado, data_platinado, nota, horas_jogadas, ordem, fila_posicao, created_at, imagem, tempo_zerar, tempo_platinar, trofeus_obtidos, trofeus_totais, trofeus_psn",
     )
     .order("data_zerado", { ascending: false, nullsFirst: false })
     .order("created_at", { ascending: false });
   if (error) {
     if (
       error.message?.includes("tempo_zerar") ||
+      error.message?.includes("fila_posicao") ||
       error.message?.includes("trofeus_") ||
       error.message?.includes("data_platinado") ||
       (error as any).code === "42703"
@@ -213,3 +256,9 @@ export const allAnnualTrophiesQuery = queryOptions({
   queryKey: ["annual-trophies", "all"],
   queryFn: fetchAllAnnualTrophies,
 });
+
+export function formatEstimate(hours: number | null | undefined): string {
+  if (hours === null || hours === undefined || hours <= 0) return "—";
+  const value = hours >= 10 ? Math.round(hours) : Math.round(hours * 10) / 10;
+  return `~${String(value).replace(".", ",")}h`;
+}
