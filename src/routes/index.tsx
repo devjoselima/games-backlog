@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Suspense, lazy, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -15,6 +15,7 @@ import {
 
 import { AppHeader } from "@/components/AppHeader";
 import { EditGameModal } from "@/components/EditGameModal";
+import { BacklogQueueDrawer } from "@/components/BacklogQueueDrawer";
 import { Skeleton, LazyCoverImage } from "@/components/ui/skeleton";
 import {
   Select,
@@ -29,6 +30,8 @@ import {
   allAnnualTrophiesQuery,
   formatRating,
   isCompletedStatus,
+  getBacklogQueue,
+  getPlayingForQueue,
   type Game,
 } from "@/lib/games";
 import { syncAnnualTrophies } from "@/lib/trophies.server";
@@ -214,6 +217,7 @@ function getGameEffectiveYear(game: Game): number | null {
 
 function Dashboard() {
   const userId = useSessaoUsuario();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const anoAtual = currentYear();
   const [selectedYear, setSelectedYear] = useState<string>(String(anoAtual));
@@ -224,6 +228,9 @@ function Dashboard() {
     ...gamesQuery,
     enabled: !!userId,
   });
+
+  const backlogQueue = useMemo(() => getBacklogQueue(games), [games]);
+  const playingForQueue = useMemo(() => getPlayingForQueue(games), [games]);
 
   const { data: yearTrophies, isLoading: isLoadingYearTrophies } = useQuery({
     ...annualTrophiesQuery(targetSyncYear),
@@ -935,6 +942,13 @@ function Dashboard() {
           </Card>
         </div>
       </main>
+
+      <BacklogQueueDrawer
+        queue={backlogQueue}
+        playing={playingForQueue}
+        allGames={games}
+        onSeePlaying={() => void navigate({ to: "/profile" })}
+      />
     </div>
   );
 }

@@ -2,7 +2,15 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { AppHeader } from "@/components/AppHeader";
-import { gamesQuery, formatRating, saveGameDetailsToDb, type Game } from "@/lib/games";
+import {
+  gamesQuery,
+  formatRating,
+  saveGameDetailsToDb,
+  getBacklogQueue,
+  getPlayingForQueue,
+  formatEstimate,
+  type Game,
+} from "@/lib/games";
 import { backfillGamesDetails } from "@/lib/game-details.server";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -19,9 +27,14 @@ import {
   RefreshCw,
   CalendarDays,
   Star,
+  Play,
+  ListOrdered,
+  Plus,
+  RotateCcw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { EditGameModal } from "@/components/EditGameModal";
+import { BacklogQueueDrawer, useBacklogQueueActions } from "@/components/BacklogQueueDrawer";
 import { Skeleton, LazyCoverImage } from "@/components/ui/skeleton";
 import {
   Select,
@@ -77,6 +90,7 @@ function Perfil() {
   const [yearFilter, setYearFilter] = useState<string>("All");
   const [platformFilter, setPlatformFilter] = useState<string>("All");
   const [textFilter, setTextFilter] = useState<string>("");
+  const [queueOpen, setQueueOpen] = useState(false);
   const [userEmail, setUserEmail] = useState("");
   const [userName, setUserName] = useState("");
 
@@ -212,6 +226,16 @@ function Perfil() {
     () => games.filter((j) => j.status === "Quero jogar" || j.status === "Pausado"),
     [games],
   );
+  const backlogQueue = useMemo(() => getBacklogQueue(games), [games]);
+  const playingForQueue = useMemo(() => getPlayingForQueue(games), [games]);
+  // Jogos em "Jogando" sempre abrem a fila; o backlog enfileirado continua a numeração
+  const queueRankMap = useMemo(
+    () =>
+      new Map(backlogQueue.map((g, idx) => [g.id, playingForQueue.length + idx + 1])),
+    [backlogQueue, playingForQueue],
+  );
+  const queueTotalCount = playingForQueue.length + backlogQueue.length;
+  const queueActions = useBacklogQueueActions(backlogQueue, playingForQueue.length);
   const completed = useMemo(
     () =>
       [...games.filter((j) => j.status === "Zerado" || j.status === "Platinado")].sort(
@@ -278,6 +302,10 @@ function Perfil() {
 
   const hasActiveFilters =
     textFilter.trim() !== "" || yearFilter !== "All" || platformFilter !== "All";
+
+
+
+
 
   const itemsPerPage = 15;
   const totalPages = Math.ceil(filteredGames.length / itemsPerPage);
@@ -691,6 +719,8 @@ function Perfil() {
               </div>
             </div>
 
+            
+
             {availablePlatforms.length > 0 && (
               <div className="flex flex-col gap-1">
                 <label className="text-[11px] font-medium text-muted-foreground">
@@ -762,6 +792,40 @@ function Perfil() {
           </div>
         </section>
 
+
+
+        {/* Minha fila (ordem do usuário) — menu lateral + botão flutuante */}
+        <BacklogQueueDrawer
+          queue={backlogQueue}
+          playing={playingForQueue}
+          allGames={games}
+          open={queueOpen}
+          onOpenChange={setQueueOpen}
+          onSeePlaying={() => {
+            setQueueOpen(false);
+            changeTab("Jogando");
+          }}
+        />
+
+        {activeTab === "Backlog" && !isLoading && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-muted-foreground">
+              {filteredGames.length} {filteredGames.length === 1 ? "jogo" : "jogos"} no backlog
+            </span>
+            <button
+              type="button"
+              onClick={() => setQueueOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-400 transition-colors hover:bg-amber-500/20 cursor-pointer"
+            >
+              <ListOrdered className="h-3.5 w-3.5" />
+              Minha fila
+              <span className="rounded-full bg-amber-400 px-1.5 text-[10px] font-bold tabular-nums text-black">
+                {queueTotalCount}
+              </span>
+            </button>
+          </div>
+        )}
+
         {/* Grade de Jogos */}
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
           {isLoading ? (
@@ -807,12 +871,26 @@ function Perfil() {
                   ? formatShortDate(j.data_platinado || j.data_zerado)
                   : formatShortDate(j.data_zerado);
               const fallbackYear = getGameYearForTab(j, activeTab);
+              const isBacklogTab = activeTab === "Backlog";
+              const queueRank = isBacklogTab ? queueRankMap.get(j.id) ?? null : null;
+              const stop = (e: React.SyntheticEvent) => {
+                e.stopPropagation();
+                e.preventDefault();
+              };
 
               return (
                 <EditGameModal key={j.id} jogo={j} capa={capa}>
-                  <button
-                    type="button"
-                    className="group relative flex flex-col overflow-hidden rounded-xl border border-border bg-surface transition-all duration-300 hover:-translate-y-1 hover:border-primary/40 hover:shadow-xl text-left cursor-pointer"
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        (e.currentTarget as HTMLElement).click();
+                      }
+                    }}
+                    className="group relative flex flex-col overflow-hidden rounded-xl border border-border bg-surface transition-all duration-300 hover:-translate-y-1 hover:border-primary/40 hover:shadow-xl text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
                     <div className="relative aspect-[264/374] w-full overflow-hidden bg-surface-2">
                       <LazyCoverImage
@@ -839,7 +917,75 @@ function Perfil() {
                         </span>
                       )}
 
-                      {j.nota !== null && j.nota !== undefined && (
+                      {queueRank !== null && (
+                        <span
+                          className="absolute left-2 top-2 flex items-center gap-1 rounded-md border border-amber-400/50 bg-black/85 px-1.5 py-0.5 text-[10px] font-bold text-amber-400 backdrop-blur-sm"
+                          title={`Posição ${queueRank} na sua fila`}
+                        >
+                          <ListOrdered className="h-3 w-3" />#{queueRank}
+                        </span>
+                      )}
+
+                      {j.status === "Pausado" && (
+                        <span className={`absolute left-2 ${queueRank !== null ? "top-8" : "top-2"} rounded-md bg-black/80 px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground backdrop-blur-sm`}>
+                          Pausado
+                        </span>
+                      )}
+
+                      {activeTab === "Jogando" && (
+                        <div className="absolute inset-x-0 bottom-0 flex items-center justify-end gap-1 p-2 transition-opacity duration-200 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+                          <button
+                            type="button"
+                            title="Voltar para a fila do backlog"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              stop(e);
+                              void queueActions.pauseToQueue(j);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-border bg-black/80 px-2 py-1 text-[11px] font-medium text-white shadow-sm transition-colors hover:border-amber-400 hover:text-amber-400 cursor-pointer backdrop-blur-sm"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            Fila
+                          </button>
+                        </div>
+                      )}
+
+                      {isBacklogTab && (
+                        <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 p-2 transition-opacity duration-200 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+                          {queueRank === null ? (
+                            <button
+                              type="button"
+                              title="Adicionar ao fim da sua fila"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                stop(e);
+                                void queueActions.add(j);
+                              }}
+                              className="inline-flex items-center gap-0.5 rounded-md bg-amber-400 px-2 py-1 text-[11px] font-bold text-black shadow-sm transition-colors hover:bg-amber-300 cursor-pointer"
+                            >
+                              <Plus className="h-3 w-3" />
+                              Fila
+                            </button>
+                          ) : (
+                            <span />
+                          )}
+                          <button
+                            type="button"
+                            title="Começar a jogar"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              stop(e);
+                              void queueActions.startPlaying(j, () => changeTab("Jogando"));
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-2 py-1 text-[11px] font-bold text-black shadow-sm transition-colors hover:bg-emerald-400 cursor-pointer"
+                          >
+                            <Play className="h-3 w-3 fill-black" />
+                            Jogar
+                          </button>
+                        </div>
+                      )}
+
+                      {!isBacklogTab && j.nota !== null && j.nota !== undefined && (
                         <span className="absolute bottom-2 right-2 flex items-center gap-1 rounded-md bg-black/80 px-1.5 py-0.5 text-[11px] font-bold text-amber-400 backdrop-blur-sm">
                           <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
                           {formatRating(j.nota)}
@@ -855,6 +1001,28 @@ function Perfil() {
                         {j.nome}
                       </h3>
 
+                      {isBacklogTab ? (
+                        <div className="flex items-center justify-between border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
+                          <span
+                            className="inline-flex items-center gap-1"
+                            title="Tempo estimado para zerar (HowLongToBeat)"
+                          >
+                            <Clock className="h-3 w-3 opacity-70" />
+                            <span className={j.tempo_zerar ? "font-medium text-foreground/80" : ""}>
+                              {formatEstimate(j.tempo_zerar)}
+                            </span>
+                          </span>
+                          <span
+                            className="inline-flex items-center gap-1"
+                            title="Tempo estimado para platinar (HowLongToBeat)"
+                          >
+                            <Trophy className="h-3 w-3 text-platinum/80" />
+                            <span className={j.tempo_platinar ? "font-medium text-foreground/80" : ""}>
+                              {formatEstimate(j.tempo_platinar)}
+                            </span>
+                          </span>
+                        </div>
+                      ) : (
                       <div className="flex items-center justify-between border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
                         <span className="inline-flex items-center gap-1">
                           <CalendarDays className="h-3 w-3 opacity-70" />
@@ -868,8 +1036,9 @@ function Perfil() {
                           </span>
                         ) : null}
                       </div>
+                      )}
                     </div>
-                  </button>
+                  </div>
                 </EditGameModal>
               );
             })
