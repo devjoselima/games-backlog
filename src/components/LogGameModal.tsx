@@ -11,7 +11,13 @@ import { Calendar } from "@/components/ui/calendar";
 import { format } from "date-fns";
 import { CalendarIcon } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { PLATFORM_OPTIONS, STATUS_OPTIONS, gamesQuery } from "@/lib/games";
+import {
+  PLATFORM_OPTIONS,
+  STATUS_OPTIONS,
+  gamesQuery,
+  getBacklogQueue,
+  updateQueuePositions,
+} from "@/lib/games";
 import { searchGames } from "@/lib/game-search.functions";
 import { useNavigate } from "@tanstack/react-router";
 
@@ -34,6 +40,7 @@ export function LogGameModal({ children }: { children: React.ReactNode }) {
   const [selectedCover, setCapaSelecionada] = useState<string | null>(null);
   const [searchTerm, setTermoBusca] = useState("");
   const [focusedIndex, setFocusedIndex] = useState(-1);
+  const [filaOpcao, setFilaOpcao] = useState<"none" | "end" | "top">("none");
   const blurTimerRef = useRef<number | null>(null);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -89,6 +96,7 @@ export function LogGameModal({ children }: { children: React.ReactNode }) {
         nota?: number | null;
         horas_jogadas?: number | null;
         imagem?: string | null;
+        fila_posicao?: number | null;
       } = {
         user_id: uid,
         nome: form.nome.trim(),
@@ -103,10 +111,29 @@ export function LogGameModal({ children }: { children: React.ReactNode }) {
         imagem: selectedCover,
       };
 
+      // Fila de prioridade ("Minha fila"): opcional, no fim ou no topo
+      if (form.status === "Quero jogar" && filaOpcao !== "none") {
+        const queue = getBacklogQueue(games);
+        if (filaOpcao === "top") {
+          payload.fila_posicao = 1;
+          await updateQueuePositions(
+            queue.map((g, idx) => ({ id: g.id, fila_posicao: idx + 2 })),
+          );
+        } else {
+          const max = queue.reduce((acc, g) => Math.max(acc, g.fila_posicao ?? 0), 0);
+          payload.fila_posicao = max + 1;
+        }
+      }
+
       const { error } = await supabase.from("jogos").insert(payload);
       if (error) {
-        if (error.message?.includes("data_platinado") || (error as any).code === "42703") {
+        if (
+          error.message?.includes("data_platinado") ||
+          error.message?.includes("fila_posicao") ||
+          (error as any).code === "42703"
+        ) {
           delete payload.data_platinado;
+          delete payload.fila_posicao;
           const retry = await supabase.from("jogos").insert(payload);
           if (retry.error) throw retry.error;
         } else {
@@ -120,6 +147,7 @@ export function LogGameModal({ children }: { children: React.ReactNode }) {
       setForm({ ...vazio });
       setBusca("");
       setCapaSelecionada(null);
+      setFilaOpcao("none");
       setOpen(false);
       navigate({ to: "/profile" });
     },
@@ -479,6 +507,36 @@ export function LogGameModal({ children }: { children: React.ReactNode }) {
                 onChange={(e) => set("horas_jogadas")(e.target.value)}
                 className="bg-surface-2"
               />
+            </div>
+          )}
+
+          {form.status === "Quero jogar" && (
+            <div className="space-y-1.5">
+              <Label>Minha fila</Label>
+              <div className="grid grid-cols-3 gap-1 rounded-md bg-surface-2 p-1">
+                {(
+                  [
+                    { value: "none", label: "Não adicionar" },
+                    { value: "end", label: "Fim da fila" },
+                    { value: "top", label: "Topo (#1)" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setFilaOpcao(opt.value)}
+                    className={`rounded px-2 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      filaOpcao === opt.value
+                        ? opt.value === "none"
+                          ? "bg-background text-foreground shadow-sm"
+                          : "bg-amber-400 text-black shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 

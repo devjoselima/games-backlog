@@ -199,6 +199,7 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
         ano_jogado?: number | null;
         nota?: number | null;
         horas_jogadas?: number | null;
+        fila_posicao?: number | null;
       } = {
         plataforma: form.plataforma || null,
         status: form.status,
@@ -209,13 +210,23 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
         horas_jogadas: horasFinal,
       };
 
+      // Se o jogo saiu do backlog ("Quero jogar" / "Pausado"), limpa sua posição na fila
+      if (form.status !== "Quero jogar" && form.status !== "Pausado" && jogo.fila_posicao !== null) {
+        payload.fila_posicao = null;
+      }
+
       const { error } = await supabase
         .from("jogos")
         .update(payload)
         .eq("id", jogo.id);
       if (error) {
-        if (error.message?.includes("data_platinado") || (error as any).code === "42703") {
+        if (
+          error.message?.includes("data_platinado") ||
+          error.message?.includes("fila_posicao") ||
+          (error as any).code === "42703"
+        ) {
           delete payload.data_platinado;
+          delete payload.fila_posicao;
           const retry = await supabase.from("jogos").update(payload).eq("id", jogo.id);
           if (retry.error) throw retry.error;
         } else {
