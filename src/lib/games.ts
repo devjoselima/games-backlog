@@ -6,6 +6,7 @@ export type { PsnTrophyBreakdown };
 
 export type Game = {
   id: string;
+  igdb_id?: number | null;
   nome: string;
   genero: string | null;
   plataforma: string | null;
@@ -25,6 +26,53 @@ export type Game = {
   trofeus_totais: number | null;
   trofeus_psn: PsnTrophyBreakdown | null;
 };
+
+/** Extrai o image_id único da capa da IGDB (ex: "co6bo0" do RE4 Remake vs "co2wk8" do RE4 2005). */
+export function extractIgdbImageId(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const match = url.match(/\/t_[^/]+\/([a-z0-9]+)\.(?:jpg|jpeg|png|webp)/i);
+  return match ? match[1].toLowerCase() : null;
+}
+
+function normalizeGameTitle(str: string): string {
+  return str
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * Verifica se um jogo da coleção do usuário corresponde exatamente a um item da IGDB.
+ * Prioriza `igdb_id` e o `image_id` único da capa da IGDB (evitando confundir jogos homônimos
+ * como Resident Evil 4 de 2005 vs Resident Evil 4 Remake de 2023).
+ */
+export function isSameIgdbGame(
+  userGame: Pick<Game, "igdb_id" | "imagem" | "nome">,
+  catalogItem: { id?: string | number | null; imagem?: string | null; nome: string },
+): boolean {
+  if (
+    userGame.igdb_id !== null &&
+    userGame.igdb_id !== undefined &&
+    catalogItem.id !== null &&
+    catalogItem.id !== undefined
+  ) {
+    return String(userGame.igdb_id) === String(catalogItem.id);
+  }
+
+  const userCoverId = extractIgdbImageId(userGame.imagem);
+  const itemCoverId = extractIgdbImageId(catalogItem.imagem);
+  if (userCoverId && itemCoverId) {
+    return userCoverId === itemCoverId;
+  }
+
+  // Só usa fallback por nome se o jogo salvo pelo usuário não tiver nem igdb_id nem capa da IGDB
+  if (!userCoverId) {
+    return normalizeGameTitle(userGame.nome) === normalizeGameTitle(catalogItem.nome);
+  }
+
+  return false;
+}
 
 const LOCAL_DETAILS_CACHE_KEY = "games_details_cache_v2_hltb";
 
@@ -149,18 +197,29 @@ export async function fetchGames(): Promise<Game[]> {
   const { data, error } = await supabase
     .from("jogos")
     .select(
-      "id, nome, genero, plataforma, status, ano_jogado, data_zerado, data_platinado, nota, horas_jogadas, ordem, fila_posicao, created_at, imagem, tempo_zerar, tempo_platinar, trofeus_obtidos, trofeus_totais, trofeus_psn",
+      "id, igdb_id, nome, genero, plataforma, status, ano_jogado, data_zerado, data_platinado, nota, horas_jogadas, ordem, fila_posicao, created_at, imagem, tempo_zerar, tempo_platinar, trofeus_obtidos, trofeus_totais, trofeus_psn",
     )
     .order("data_zerado", { ascending: false, nullsFirst: false })
     .order("created_at", { ascending: false });
   if (error) {
     if (
+      error.message?.includes("igdb_id") ||
       error.message?.includes("tempo_zerar") ||
       error.message?.includes("fila_posicao") ||
       error.message?.includes("trofeus_") ||
       error.message?.includes("data_platinado") ||
       (error as any).code === "42703"
     ) {
+      const fallbackWithoutIgdbId = await supabase
+        .from("jogos")
+        .select(
+          "id, nome, genero, plataforma, status, ano_jogado, data_zerado, data_platinado, nota, horas_jogadas, ordem, fila_posicao, created_at, imagem, tempo_zerar, tempo_platinar, trofeus_obtidos, trofeus_totais, trofeus_psn",
+        )
+        .order("data_zerado", { ascending: false, nullsFirst: false })
+        .order("created_at", { ascending: false });
+      if (!fallbackWithoutIgdbId.error) {
+        return mergeWithLocalDetails(fallbackWithoutIgdbId.data ?? []);
+      }
       const fallbackWithPlatinum = await supabase
         .from("jogos")
         .select(

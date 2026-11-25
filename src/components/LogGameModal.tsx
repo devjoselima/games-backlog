@@ -37,6 +37,7 @@ import {
   PLATFORM_OPTIONS,
   gamesQuery,
   getBacklogQueue,
+  isSameIgdbGame,
   updateQueuePositions,
 } from "@/lib/games";
 import { searchGames } from "@/lib/game-search.functions";
@@ -56,6 +57,7 @@ const vazio = {
 };
 
 export type InitialLogGame = {
+  igdbId?: number | null;
   nome: string;
   imagem?: string | null;
   genero?: string | null;
@@ -111,6 +113,7 @@ export function LogGameModal({
   const [suggestionsOpen, setSugestoesAbertas] = useState(false);
   const [search, setBusca] = useState("");
   const [selectedCover, setCapaSelecionada] = useState<string | null>(null);
+  const [selectedIgdbId, setSelectedIgdbId] = useState<number | null>(null);
   const [searchTerm, setTermoBusca] = useState("");
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const [filaOpcao, setFilaOpcao] = useState<"none" | "end" | "top">("none");
@@ -137,6 +140,7 @@ export function LogGameModal({
         status: initialGame.status || "Quero jogar",
       });
       setCapaSelecionada(initialGame.imagem ?? null);
+      setSelectedIgdbId(initialGame.igdbId ?? null);
       setBusca("");
       setSugestoesAbertas(false);
     } else if (!open) {
@@ -182,7 +186,13 @@ export function LogGameModal({
   }, [open, form.nome, selectedCover]);
 
   const duplicatedGame = form.nome
-    ? games.find((g) => g.nome.toLowerCase() === form.nome.toLowerCase().trim())
+    ? games.find((g) =>
+        isSameIgdbGame(g, {
+          id: selectedIgdbId,
+          imagem: selectedCover,
+          nome: form.nome,
+        }),
+      )
     : null;
 
   useEffect(() => {
@@ -234,6 +244,7 @@ export function LogGameModal({
     setForm((f) => ({ ...f, [k]: v }));
 
   const selectSuggestion = (s: {
+    id: string;
     nome: string;
     genero: string | null;
     imagem: string | null;
@@ -244,6 +255,7 @@ export function LogGameModal({
     set("nome")(s.nome);
     set("genero")(primaryGenre);
     setCapaSelecionada(s.imagem ?? null);
+    setSelectedIgdbId(Number(s.id) || null);
     setSugestoesAbertas(false);
   };
 
@@ -271,6 +283,7 @@ export function LogGameModal({
 
       const payload: {
         user_id: string;
+        igdb_id?: number | null;
         nome: string;
         genero?: string | null;
         plataforma?: string | null;
@@ -286,6 +299,7 @@ export function LogGameModal({
         tempo_platinar?: number | null;
       } = {
         user_id: uid,
+        igdb_id: selectedIgdbId,
         nome: form.nome.trim(),
         genero: form.genero || null,
         plataforma: form.plataforma || null,
@@ -316,11 +330,13 @@ export function LogGameModal({
       const { error } = await supabase.from("jogos").insert(payload);
       if (error) {
         if (
+          error.message?.includes("igdb_id") ||
           error.message?.includes("data_platinado") ||
           error.message?.includes("fila_posicao") ||
           error.message?.includes("tempo_") ||
           (error as any).code === "42703"
         ) {
+          delete payload.igdb_id;
           delete payload.data_platinado;
           delete payload.fila_posicao;
           delete payload.tempo_zerar;
@@ -338,6 +354,7 @@ export function LogGameModal({
       setForm({ ...vazio });
       setBusca("");
       setCapaSelecionada(null);
+      setSelectedIgdbId(null);
       setFilaOpcao("none");
       setOpen(false);
       if (!stayOnPage) {
@@ -457,6 +474,7 @@ export function LogGameModal({
                     onClick={() => {
                       set("nome")("");
                       setCapaSelecionada(null);
+                      setSelectedIgdbId(null);
                       setBusca("");
                       setSugestoesAbertas(true);
                     }}
@@ -566,9 +584,7 @@ export function LogGameModal({
                     ) : null}
 
                     {suggestions.map((s, idx) => {
-                      const alreadyOwned = games.find(
-                        (g) => g.nome.toLowerCase() === s.nome.toLowerCase().trim(),
-                      );
+                      const alreadyOwned = games.find((g) => isSameIgdbGame(g, s));
                       return (
                         <button
                           key={s.id}

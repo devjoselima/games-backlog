@@ -30,6 +30,7 @@ import {
 import {
   gamesQuery,
   isCompletedStatus,
+  isSameIgdbGame,
   type Game,
 } from "@/lib/games";
 import {
@@ -77,20 +78,6 @@ export const Route = createFileRoute("/_authenticated/search")({
 });
 
 type CollectionFilter = "all" | "owned" | "played" | "unowned";
-
-function normalizeTitle(str: string): string {
-  return str
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]/g, "");
-}
-
-function extractIgdbImageId(url: string | null | undefined): string | null {
-  if (!url) return null;
-  const match = url.match(/\/t_[^/]+\/([a-z0-9]+)\.(?:jpg|jpeg|png|webp)/i);
-  return match ? match[1].toLowerCase() : null;
-}
 
 function SearchGamesPage() {
   const { data: userGames = [] } = useQuery(gamesQuery);
@@ -153,72 +140,19 @@ function SearchGamesPage() {
     return () => observer.disconnect();
   }, [fetchNextPage, hasNextPage, isFetchingNextPage, isLoading, catalogGames.length]);
 
-  // Associa cada item do catálogo ao jogo do usuário:
-  // 1º pelo ID da capa da IGDB (diferencia Original vs Remake vs Remaster com mesmo nome)
-  // 2º pelo nome normalizado apenas se a capa do usuário não for de outra versão presente na lista
+  // Associa cada item do catálogo ao jogo do usuário usando identificador único (igdb_id ou image_id da capa)
+  // para nunca confundir jogos homônimos (ex: Resident Evil 4 de 2005 vs Resident Evil 4 Remake de 2023)
   const matchedOwnedByCatalogId = useMemo(() => {
-    const userByCoverId = new Map<string, Game>();
-    const userByNormName = new Map<string, Game[]>();
-
-    for (const g of userGames) {
-      const coverId = extractIgdbImageId(g.imagem);
-      if (coverId) {
-        userByCoverId.set(coverId, g);
-      }
-      const norm = normalizeTitle(g.nome);
-      const list = userByNormName.get(norm) ?? [];
-      list.push(g);
-      userByNormName.set(norm, list);
-    }
-
-    const catalogCoverIds = new Set(
-      catalogGames
-        .map((c) => extractIgdbImageId(c.imagem))
-        .filter((id): id is string => Boolean(id)),
-    );
-
-    const catalogCountByNormName = new Map<string, number>();
-    for (const c of catalogGames) {
-      const norm = normalizeTitle(c.nome);
-      catalogCountByNormName.set(norm, (catalogCountByNormName.get(norm) ?? 0) + 1);
-    }
-
     const result = new Map<string, Game>();
     const claimedUserGameIds = new Set<string>();
 
-    // Passo 1: Match exato por image_id da capa da IGDB
     for (const item of catalogGames) {
-      const itemCoverId = extractIgdbImageId(item.imagem);
-      if (itemCoverId && userByCoverId.has(itemCoverId)) {
-        const g = userByCoverId.get(itemCoverId)!;
-        result.set(item.id, g);
-        claimedUserGameIds.add(g.id);
-      }
-    }
-
-    // Passo 2: Fallback por nome apenas quando só existe 1 versão no catálogo (ou a capa do usuário não bateu com outra versão da lista)
-    for (const item of catalogGames) {
-      if (result.has(item.id)) continue;
-      const norm = normalizeTitle(item.nome);
-      const candidates = (userByNormName.get(norm) ?? []).filter(
-        (g) => !claimedUserGameIds.has(g.id),
+      const matched = userGames.find(
+        (g) => !claimedUserGameIds.has(g.id) && isSameIgdbGame(g, item),
       );
-      if (candidates.length === 0) continue;
-
-      const sameNameCountInCatalog = catalogCountByNormName.get(norm) ?? 1;
-      for (const candidate of candidates) {
-        const candCoverId = extractIgdbImageId(candidate.imagem);
-        // Se a capa do jogo do usuário pertence a outra versão que está no catálogo, não associa à versão errada
-        if (candCoverId && catalogCoverIds.has(candCoverId)) {
-          continue;
-        }
-        // Se há múltiplas versões homônimas no catálogo (ex: Resident Evil 1996, 2002, 2014) e o jogo do usuário tem capa própria diferente, não triplica
-        if (sameNameCountInCatalog > 1 && candCoverId) {
-          continue;
-        }
-        result.set(item.id, candidate);
-        claimedUserGameIds.add(candidate.id);
-        break;
+      if (matched) {
+        result.set(item.id, matched);
+        claimedUserGameIds.add(matched.id);
       }
     }
 
@@ -502,6 +436,7 @@ function SearchGamesPage() {
                 <LogGameModal
                   key={`${debouncedTerm}-${sortBy}-${collectionFilter}-${item.id}`}
                   initialGame={{
+                    igdbId: Number(item.id),
                     nome: item.nome,
                     imagem: item.imagem,
                     genero: translatedGenre !== "Outros" ? translatedGenre.split(",")[0].trim() : "",
