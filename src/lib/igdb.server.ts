@@ -1,10 +1,20 @@
-// Cliente mínimo da IGDB (autenticação via Twitch Client Credentials).
+// Cliente otimizado da IGDB (Twitch Client Credentials) com cache LRU em memória,
+// deduplicação de chamadas em voo, rate limiter sem atraso ocioso e capas em WebP.
 import fs from "node:fs";
 import path from "node:path";
 
 type Token = { valor: string; expiraEm: number };
 let tokenCache: Token | null = null;
 let dotEnvCache: Record<string, string> | null = null;
+
+type CacheEntry = {
+  data: unknown;
+  expiresAt: number;
+};
+
+const MAX_CACHE_ENTRIES = 500;
+const igdbResponseCache = new Map<string, CacheEntry>();
+const inflightRequests = new Map<string, Promise<unknown>>();
 
 export function getServerEnv(key: string): string | undefined {
   if (process.env[key]) return process.env[key];
@@ -63,41 +73,93 @@ async function obterToken(): Promise<string | null> {
   return tokenCache.valor;
 }
 
-let filaPromise: Promise<void> = Promise.resolve();
+// Rate limiter inteligente (4 req/s): dispara em 0ms quando ocioso
+let nextAllowedSlot = 0;
+
+async function acquireRateLimitSlot(): Promise<void> {
+  const now = Date.now();
+  if (now >= nextAllowedSlot) {
+    nextAllowedSlot = now + 255;
+    return;
+  }
+  const waitMs = nextAllowedSlot - now;
+  nextAllowedSlot += 255;
+  await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+}
+
+function getCached<T>(key: string): T | null {
+  const hit = igdbResponseCache.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    igdbResponseCache.delete(key);
+    return null;
+  }
+  // Refresh LRU order
+  igdbResponseCache.delete(key);
+  igdbResponseCache.set(key, hit);
+  return hit.data as T;
+}
+
+function setCached(key: string, data: unknown, ttlMs: number): void {
+  if (igdbResponseCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = igdbResponseCache.keys().next().value;
+    if (oldestKey) igdbResponseCache.delete(oldestKey);
+  }
+  igdbResponseCache.set(key, {
+    data,
+    expiresAt: Date.now() + ttlMs,
+  });
+}
 
 export async function igdbQuery<T>(
   endpoint: string,
   body: string,
+  ttlMs = 30 * 60 * 1000,
 ): Promise<T[] | null> {
-  const token = await obterToken();
-  const id = getServerEnv("TWITCH_CLIENT_ID");
-  if (!token || !id) return null;
-
-  // Rate Limiting: garante espaçamento real de 260ms entre chamadas à IGDB
-  const turnoAtual = filaPromise;
-  let liberarProximo!: () => void;
-  filaPromise = new Promise<void>((res) => {
-    liberarProximo = res;
-  });
-  await turnoAtual;
-  setTimeout(liberarProximo, 260);
-
-  try {
-    const res = await fetch(`https://api.igdb.com/v4/${endpoint}`, {
-      method: "POST",
-      headers: {
-        "Client-ID": id,
-        Authorization: `Bearer ${token}`,
-        Accept: "application/json",
-      },
-      body,
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as T[];
-  } catch {
-    return null;
+  const cacheKey = `${endpoint}::${body}`;
+  if (ttlMs > 0) {
+    const cached = getCached<T[]>(cacheKey);
+    if (cached) return cached;
   }
+
+  const existingInflight = inflightRequests.get(cacheKey);
+  if (existingInflight) {
+    return (await existingInflight) as T[] | null;
+  }
+
+  const requestPromise = (async (): Promise<T[] | null> => {
+    const token = await obterToken();
+    const id = getServerEnv("TWITCH_CLIENT_ID");
+    if (!token || !id) return null;
+
+    await acquireRateLimitSlot();
+
+    try {
+      const res = await fetch(`https://api.igdb.com/v4/${endpoint}`, {
+        method: "POST",
+        headers: {
+          "Client-ID": id,
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+        },
+        body,
+      });
+      if (!res.ok) return null;
+      const json = (await res.json()) as T[];
+      if (ttlMs > 0 && Array.isArray(json) && json.length > 0) {
+        setCached(cacheKey, json, ttlMs);
+      }
+      return json;
+    } catch {
+      return null;
+    } finally {
+      inflightRequests.delete(cacheKey);
+    }
+  })();
+
+  inflightRequests.set(cacheKey, requestPromise);
+  return await requestPromise;
 }
 
 export const imagemIgdb = (imageId: string, tamanho: string) =>
-  `https://images.igdb.com/igdb/image/upload/t_${tamanho}/${imageId}.jpg`;
+  `https://images.igdb.com/igdb/image/upload/t_${tamanho}/${imageId}.webp`;

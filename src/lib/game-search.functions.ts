@@ -27,7 +27,255 @@ type IgdbCatalogRow = {
   first_release_date?: number;
   total_rating?: number;
   total_rating_count?: number;
+  game_type?: number;
+  parent_game?: number;
+  version_parent?: number;
+  alternative_names?: { id: number; name: string }[];
 };
+
+const COMMON_ALIASES: Record<string, string> = {
+  gta5: "Grand Theft Auto V",
+  "gta 5": "Grand Theft Auto V",
+  gtav: "Grand Theft Auto V",
+  gta4: "Grand Theft Auto IV",
+  "gta 4": "Grand Theft Auto IV",
+  gtasa: "Grand Theft Auto: San Andreas",
+  "gta sa": "Grand Theft Auto: San Andreas",
+  rdr2: "Red Dead Redemption 2",
+  "rdr 2": "Red Dead Redemption 2",
+  rdr: "Red Dead Redemption",
+  tlou: "The Last of Us",
+  tlou1: "The Last of Us",
+  tlou2: "The Last of Us Part II",
+  "tlou 2": "The Last of Us Part II",
+  re2: "Resident Evil 2",
+  "re 2": "Resident Evil 2",
+  re3: "Resident Evil 3",
+  "re 3": "Resident Evil 3",
+  re4: "Resident Evil 4",
+  "re 4": "Resident Evil 4",
+  re7: "Resident Evil 7: Biohazard",
+  "re 7": "Resident Evil 7: Biohazard",
+  re8: "Resident Evil Village",
+  "re 8": "Resident Evil Village",
+  remake: "Resident Evil",
+  "resident evil hd": "Resident Evil",
+  "resident evil hd remaster": "Resident Evil",
+  "resident evil remaster": "Resident Evil",
+  "resident evil 1": "Resident Evil",
+  re1: "Resident Evil",
+  gow: "God of War",
+  botw: "The Legend of Zelda: Breath of the Wild",
+  totk: "The Legend of Zelda: Tears of the Kingdom",
+  tw3: "The Witcher 3: Wild Hunt",
+  "witcher 3": "The Witcher 3: Wild Hunt",
+  bg3: "Baldur's Gate 3",
+  "bg 3": "Baldur's Gate 3",
+  cs2: "Counter-Strike 2",
+  csgo: "Counter-Strike: Global Offensive",
+  ds1: "Dark Souls",
+  ds2: "Dark Souls II",
+  ds3: "Dark Souls III",
+  ff7: "Final Fantasy VII",
+  ff14: "Final Fantasy XIV",
+  ff15: "Final Fantasy XV",
+  ff16: "Final Fantasy XVI",
+  kh1: "Kingdom Hearts",
+  kh2: "Kingdom Hearts II",
+  kh3: "Kingdom Hearts III",
+  hm1: "Hotline Miami",
+  hm2: "Hotline Miami 2: Wrong Number",
+};
+
+const ROMAN_TO_ARABIC: Array<[RegExp, string]> = [
+  [/\bxvi\b/g, "16"],
+  [/\bxv\b/g, "15"],
+  [/\bxiv\b/g, "14"],
+  [/\bxiii\b/g, "13"],
+  [/\bxii\b/g, "12"],
+  [/\bxi\b/g, "11"],
+  [/\bix\b/g, "9"],
+  [/\bviii\b/g, "8"],
+  [/\bvii\b/g, "7"],
+  [/\bvi\b/g, "6"],
+  [/\biv\b/g, "4"],
+  [/\biii\b/g, "3"],
+  [/\bii\b/g, "2"],
+];
+
+function normalizeForScore(str: string): string {
+  let s = str
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  for (const [regex, replacement] of ROMAN_TO_ARABIC) {
+    s = s.replace(regex, replacement);
+  }
+  return s;
+}
+
+function extractNumbers(str: string): string {
+  return (str.match(/\d+/g) || []).join(",");
+}
+
+function scoreCandidate(row: IgdbCatalogRow, rawQuery: string, expandedQuery: string): number {
+  const normQuery = normalizeForScore(expandedQuery);
+  const normRaw = normalizeForScore(rawQuery);
+  const normName = normalizeForScore(row.name);
+  const mainTitleOnly = normalizeForScore(row.name.split(/[:\-–—]/)[0] || row.name);
+  const altNames = (row.alternative_names ?? []).map((a) => normalizeForScore(a.name));
+
+  let score = 0;
+
+  const matchesExact =
+    normName === normQuery ||
+    normName === normRaw ||
+    mainTitleOnly === normQuery ||
+    altNames.some((alt) => alt === normQuery || alt === normRaw);
+
+  const matchesPrefix =
+    normName.startsWith(normQuery) ||
+    normName.startsWith(normRaw) ||
+    altNames.some((alt) => alt.startsWith(normQuery) || alt.startsWith(normRaw));
+
+  const queryTokens = normQuery.split(" ").filter((t) => t.length >= 2 || /\d/.test(t));
+  const nameWords = new Set(normName.split(" "));
+  const allTokensExactWords =
+    queryTokens.length > 0 && queryTokens.every((t) => nameWords.has(t));
+  const allTokensSubstring =
+    queryTokens.length > 0 &&
+    queryTokens.every(
+      (t) => normName.includes(t) || altNames.some((alt) => alt.includes(t)),
+    );
+
+  if (matchesExact) {
+    score += 1200;
+  } else if (matchesPrefix) {
+    score += 650;
+  } else if (allTokensExactWords) {
+    score += 450;
+  } else if (allTokensSubstring) {
+    score += 240;
+  }
+
+  // Validação de número de sequência
+  const queryNums = extractNumbers(normQuery);
+  const titleNums = extractNumbers(mainTitleOnly);
+  if (queryNums) {
+    if (titleNums === queryNums) {
+      score += 320;
+    } else if (normName.includes(queryNums)) {
+      score += 140;
+    } else {
+      score -= 350;
+    }
+  } else if (titleNums) {
+    score -= 30;
+  }
+
+  // Penaliza bundles/packs/edições longas
+  if (/\b(bundle|pack|soundtrack|season pass|episode|demo|mod)\b/i.test(row.name)) {
+    score -= 450;
+  }
+  score -= Math.min(120, Math.max(0, normName.length - normQuery.length) * 2);
+
+  // Se o usuário digitou "remake" ou "remaster" / "hd", dá bônus direto pelo game_type (8=Remake, 9=Remaster)
+  if (/\bremake\b/i.test(rawQuery) && row.game_type === 8) {
+    score += 500;
+  }
+  if (/\b(remaster|remastered|hd)\b/i.test(rawQuery) && row.game_type === 9) {
+    score += 500;
+  }
+
+  // Peso forte de Popularidade Real na IGDB (total_rating_count + total_rating)
+  const ratingCount = row.total_rating_count ?? 0;
+  if (ratingCount > 0) {
+    score += Math.log10(ratingCount + 1) * 320;
+  }
+  if (row.total_rating && ratingCount >= 10) {
+    score += row.total_rating * 0.6;
+  }
+
+  return score;
+}
+
+async function executeHybridIgdbSearch(rawTerm: string): Promise<IgdbCatalogRow[]> {
+  const cleanRaw = rawTerm.replace(/"/g, "").trim();
+  const lowerKey = cleanRaw.toLowerCase();
+  const expanded = COMMON_ALIASES[lowerKey] || cleanRaw;
+  const escapedExpanded = expanded.replace(/"/g, "");
+
+  const fields =
+    "fields name, cover.image_id, genres.name, first_release_date, total_rating, total_rating_count, game_type;";
+
+  // Remove modificadores que não ficam no campo `name` da IGDB (ex: "remake", "remaster", "hd")
+  // para evitar o join lento (1000ms+) na tabela `alternative_names` e usar apenas o índice primário `name` (~200ms)
+  const strippedForTokens = escapedExpanded
+    .replace(/\b(remake|remaster|remastered|hd)\b/gi, " ")
+    .trim();
+  const baseForTokens = strippedForTokens.length >= 2 ? strippedForTokens : escapedExpanded;
+
+  const tokens = baseForTokens
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 || /\d/.test(t));
+
+  const nameFilters =
+    tokens.length > 0
+      ? tokens.map((t) => `name ~ *"${t}"*`).join(" & ")
+      : `name ~ *"${escapedExpanded}"*`;
+
+  const popularQuery = `${fields} where ${nameFilters} & cover != null & version_parent = null; sort total_rating_count desc; limit 30;`;
+  const popularRes = await igdbQuery<IgdbCatalogRow>("games", popularQuery, 30 * 60 * 1000);
+
+  const byId = new Map<number, IgdbCatalogRow>();
+  for (const item of popularRes ?? []) {
+    if (item?.id && item.cover?.image_id) {
+      byId.set(item.id, item);
+    }
+  }
+
+  // Fallback para `search` apenas se o índice primário `name ~` não trouxer resultados
+  if (byId.size < 3) {
+    const fuzzyQuery = `search "${escapedExpanded}"; ${fields} where cover != null & version_parent = null; limit 25;`;
+    const fuzzyRes = await igdbQuery<IgdbCatalogRow>("games", fuzzyQuery, 30 * 60 * 1000);
+    for (const item of fuzzyRes ?? []) {
+      if (item?.id && item.cover?.image_id && !byId.has(item.id)) {
+        byId.set(item.id, item);
+      }
+    }
+  }
+
+  // Filtra categorias de ruído (1=DLC, 3=Bundle, 5=Mod, 6=Episode, 7=Season, 11=Port, 12=Fork, 13=Pack, 14=Update)
+  // e remove Expanded Games (10) quando já existe o jogo base com o mesmo nome
+  const excludedTypes = new Set([1, 3, 5, 6, 7, 11, 12, 13, 14]);
+  const mainNameSet = new Set<string>();
+  for (const item of byId.values()) {
+    if (item.game_type === undefined || item.game_type === 0 || item.game_type === 8 || item.game_type === 9) {
+      mainNameSet.add(normalizeForScore(item.name));
+    }
+  }
+
+  const wantsDlcOrBundle = /\b(dlc|bundle|pack|expansion|mod|episode)\b/i.test(cleanRaw);
+  const candidates = [...byId.values()].filter((row) => {
+    if (!wantsDlcOrBundle && row.game_type !== undefined && excludedTypes.has(row.game_type)) {
+      return false;
+    }
+    if (row.game_type === 10 && mainNameSet.has(normalizeForScore(row.name))) {
+      return false;
+    }
+    return true;
+  });
+
+  candidates.sort(
+    (a, b) => scoreCandidate(b, cleanRaw, expanded) - scoreCandidate(a, cleanRaw, expanded),
+  );
+
+  return candidates;
+}
 
 export const searchGames = createServerFn({ method: "GET" })
   .validator((input: { termo: string }) => ({
@@ -38,14 +286,8 @@ export const searchGames = createServerFn({ method: "GET" })
     if (termo.length < 2) return [];
 
     try {
-      const termoEscapado = termo.replace(/"/g, "");
-      const body = `search "${termoEscapado}"; fields name, cover.image_id, genres.name; limit 15;`;
-
-      const resultados = await igdbQuery<IgdbCatalogRow>("games", body);
-
-      if (!resultados) return [];
-
-      return resultados.map((j) => ({
+      const ranked = await executeHybridIgdbSearch(termo);
+      return ranked.slice(0, 15).map((j) => ({
         id: String(j.id),
         nome: j.name,
         imagem: j.cover?.image_id ? imagemIgdb(j.cover.image_id, "cover_big") : null,
@@ -71,43 +313,40 @@ export const searchCatalogGames = createServerFn({ method: "GET" })
     const offset = (page - 1) * limit;
 
     try {
-      let body = "";
+      let rows: IgdbCatalogRow[] = [];
+
       if (termo.length >= 2) {
-        const termoEscapado = termo.replace(/"/g, "");
-        body = `search "${termoEscapado}"; fields name, cover.image_id, genres.name, first_release_date, total_rating, total_rating_count; where cover != null; limit ${limit}; offset ${offset};`;
+        const ranked = await executeHybridIgdbSearch(termo);
+        if (sortBy === "rating") {
+          ranked.sort((a, b) => (b.total_rating ?? 0) - (a.total_rating ?? 0));
+        } else if (sortBy === "release") {
+          ranked.sort((a, b) => (b.first_release_date ?? 0) - (a.first_release_date ?? 0));
+        } else if (sortBy === "name") {
+          ranked.sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+        }
+        rows = ranked.slice(offset, offset + limit);
       } else {
         const nowUnix = Math.floor(Date.now() / 1000);
-        let whereClause = "where cover != null & total_rating_count != null";
+        let whereClause =
+          "where cover != null & version_parent = null & total_rating_count != null";
         let sortClause = "sort total_rating_count desc;";
 
         if (sortBy === "rating") {
-          whereClause = "where cover != null & total_rating != null & total_rating_count >= 50";
+          whereClause =
+            "where cover != null & version_parent = null & total_rating != null & total_rating_count >= 50";
           sortClause = "sort total_rating desc;";
         } else if (sortBy === "release") {
-          whereClause = `where cover != null & first_release_date != null & first_release_date <= ${nowUnix} & total_rating_count >= 5`;
+          whereClause = `where cover != null & version_parent = null & first_release_date != null & first_release_date <= ${nowUnix} & total_rating_count >= 5`;
           sortClause = "sort first_release_date desc;";
         } else if (sortBy === "name") {
-          whereClause = "where cover != null & total_rating_count >= 150";
+          whereClause =
+            "where cover != null & version_parent = null & total_rating_count >= 150";
           sortClause = "sort name asc;";
         }
 
-        body = `fields name, cover.image_id, genres.name, first_release_date, total_rating, total_rating_count; ${whereClause}; ${sortClause} limit ${limit}; offset ${offset};`;
-      }
-
-      const resultados = await igdbQuery<IgdbCatalogRow>("games", body);
-      if (!resultados) return [];
-
-      let rows = [...resultados];
-      if (termo.length >= 2) {
-        if (sortBy === "popularity") {
-          rows.sort((a, b) => (b.total_rating_count ?? 0) - (a.total_rating_count ?? 0));
-        } else if (sortBy === "rating") {
-          rows.sort((a, b) => (b.total_rating ?? 0) - (a.total_rating ?? 0));
-        } else if (sortBy === "release") {
-          rows.sort((a, b) => (b.first_release_date ?? 0) - (a.first_release_date ?? 0));
-        } else if (sortBy === "name") {
-          rows.sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
-        }
+        const body = `fields name, cover.image_id, genres.name, first_release_date, total_rating, total_rating_count; ${whereClause}; ${sortClause} limit ${limit}; offset ${offset};`;
+        const resultados = await igdbQuery<IgdbCatalogRow>("games", body, 60 * 60 * 1000);
+        rows = resultados ?? [];
       }
 
       return rows.map((j) => ({
@@ -128,4 +367,3 @@ export const searchCatalogGames = createServerFn({ method: "GET" })
       return [];
     }
   });
-

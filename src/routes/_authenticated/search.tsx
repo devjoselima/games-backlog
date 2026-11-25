@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDownUp,
@@ -38,6 +38,24 @@ import {
 } from "@/lib/game-search.functions";
 import { translateGenres } from "@/routes/index";
 
+export const catalogSearchQueryOptions = (
+  termo: string,
+  sortBy: CatalogSortBy,
+  page: number,
+) =>
+  queryOptions({
+    queryKey: ["catalog-search", termo, sortBy, page],
+    queryFn: () =>
+      searchCatalogGames({
+        data: {
+          termo,
+          sortBy,
+          page,
+        },
+      }),
+    staleTime: 15 * 60 * 1000,
+  });
+
 export const Route = createFileRoute("/_authenticated/search")({
   head: () => ({
     meta: [
@@ -50,6 +68,7 @@ export const Route = createFileRoute("/_authenticated/search")({
   }),
   loader: ({ context: { queryClient } }) => {
     void queryClient.prefetchQuery(gamesQuery);
+    void queryClient.prefetchQuery(catalogSearchQueryOptions("", "popularity", 1));
     return null;
   },
   component: SearchGamesPage,
@@ -65,7 +84,14 @@ function normalizeTitle(str: string): string {
     .replace(/[^a-z0-9]/g, "");
 }
 
+function extractIgdbImageId(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const match = url.match(/\/t_[^/]+\/([a-z0-9]+)\.(?:jpg|jpeg|png|webp)/i);
+  return match ? match[1].toLowerCase() : null;
+}
+
 function SearchGamesPage() {
+  const queryClient = useQueryClient();
   const { data: userGames = [] } = useQuery(gamesQuery);
   const [inputValue, setInputValue] = useState("");
   const [debouncedTerm, setDebouncedTerm] = useState("");
@@ -74,10 +100,16 @@ function SearchGamesPage() {
   const [page, setPage] = useState(1);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebouncedTerm(inputValue.trim());
+    const trimmed = inputValue.trim();
+    if (trimmed === "") {
+      setDebouncedTerm("");
       setPage(1);
-    }, 380);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedTerm(trimmed);
+      setPage(1);
+    }, 150);
     return () => window.clearTimeout(timer);
   }, [inputValue]);
 
@@ -85,30 +117,92 @@ function SearchGamesPage() {
     data: catalogGames = [],
     isLoading,
     isFetching,
-  } = useQuery({
-    queryKey: ["catalog-search", debouncedTerm, sortBy, page],
-    queryFn: () =>
-      searchCatalogGames({
-        data: {
-          termo: debouncedTerm,
-          sortBy,
-          page,
-        },
-      }),
-    staleTime: 5 * 60 * 1000,
-  });
+  } = useQuery(catalogSearchQueryOptions(debouncedTerm, sortBy, page));
 
-  const userGamesByNormName = useMemo(() => {
-    const map = new Map<string, Game>();
-    for (const g of userGames) {
-      map.set(normalizeTitle(g.nome), g);
+  // Prefetch automático da próxima página em background para paginação instantânea (0ms)
+  useEffect(() => {
+    if (!isFetching && catalogGames.length === 20) {
+      void queryClient.prefetchQuery(
+        catalogSearchQueryOptions(debouncedTerm, sortBy, page + 1),
+      );
     }
-    return map;
-  }, [userGames]);
+  }, [catalogGames.length, debouncedTerm, isFetching, page, queryClient, sortBy]);
+
+  // Associa cada item do catálogo ao jogo do usuário:
+  // 1º pelo ID da capa da IGDB (diferencia Original vs Remake vs Remaster com mesmo nome)
+  // 2º pelo nome normalizado apenas se a capa do usuário não for de outra versão presente na lista
+  const matchedOwnedByCatalogId = useMemo(() => {
+    const userByCoverId = new Map<string, Game>();
+    const userByNormName = new Map<string, Game[]>();
+
+    for (const g of userGames) {
+      const coverId = extractIgdbImageId(g.imagem);
+      if (coverId) {
+        userByCoverId.set(coverId, g);
+      }
+      const norm = normalizeTitle(g.nome);
+      const list = userByNormName.get(norm) ?? [];
+      list.push(g);
+      userByNormName.set(norm, list);
+    }
+
+    const catalogCoverIds = new Set(
+      catalogGames
+        .map((c) => extractIgdbImageId(c.imagem))
+        .filter((id): id is string => Boolean(id)),
+    );
+
+    const catalogCountByNormName = new Map<string, number>();
+    for (const c of catalogGames) {
+      const norm = normalizeTitle(c.nome);
+      catalogCountByNormName.set(norm, (catalogCountByNormName.get(norm) ?? 0) + 1);
+    }
+
+    const result = new Map<string, Game>();
+    const claimedUserGameIds = new Set<string>();
+
+    // Passo 1: Match exato por image_id da capa da IGDB
+    for (const item of catalogGames) {
+      const itemCoverId = extractIgdbImageId(item.imagem);
+      if (itemCoverId && userByCoverId.has(itemCoverId)) {
+        const g = userByCoverId.get(itemCoverId)!;
+        result.set(item.id, g);
+        claimedUserGameIds.add(g.id);
+      }
+    }
+
+    // Passo 2: Fallback por nome apenas quando só existe 1 versão no catálogo (ou a capa do usuário não bateu com outra versão da lista)
+    for (const item of catalogGames) {
+      if (result.has(item.id)) continue;
+      const norm = normalizeTitle(item.nome);
+      const candidates = (userByNormName.get(norm) ?? []).filter(
+        (g) => !claimedUserGameIds.has(g.id),
+      );
+      if (candidates.length === 0) continue;
+
+      const sameNameCountInCatalog = catalogCountByNormName.get(norm) ?? 1;
+      for (const candidate of candidates) {
+        const candCoverId = extractIgdbImageId(candidate.imagem);
+        // Se a capa do jogo do usuário pertence a outra versão que está no catálogo, não associa à versão errada
+        if (candCoverId && catalogCoverIds.has(candCoverId)) {
+          continue;
+        }
+        // Se há múltiplas versões homônimas no catálogo (ex: Resident Evil 1996, 2002, 2014) e o jogo do usuário tem capa própria diferente, não triplica
+        if (sameNameCountInCatalog > 1 && candCoverId) {
+          continue;
+        }
+        result.set(item.id, candidate);
+        claimedUserGameIds.add(candidate.id);
+        break;
+      }
+    }
+
+    return result;
+  }, [userGames, catalogGames]);
 
   const displayedGames = useMemo(() => {
     return catalogGames.filter((item) => {
-      const owned = userGamesByNormName.get(normalizeTitle(item.nome));
+      const owned = matchedOwnedByCatalogId.get(item.id);
       if (collectionFilter === "owned") return Boolean(owned);
       if (collectionFilter === "played") {
         return Boolean(
@@ -118,7 +212,7 @@ function SearchGamesPage() {
       if (collectionFilter === "unowned") return !owned;
       return true;
     });
-  }, [catalogGames, userGamesByNormName, collectionFilter]);
+  }, [catalogGames, matchedOwnedByCatalogId, collectionFilter]);
 
   const toggleFilter = (target: CollectionFilter) => {
     setCollectionFilter((prev) => (prev === target ? "all" : target));
@@ -280,8 +374,8 @@ function SearchGamesPage() {
             </div>
           ) : (
             displayedGames.map((item, idx) => {
-              const ownedGame = userGamesByNormName.get(normalizeTitle(item.nome));
-              const capa = ownedGame?.imagem || item.imagem;
+              const ownedGame = matchedOwnedByCatalogId.get(item.id);
+              const capa = item.imagem || ownedGame?.imagem || null;
               const translatedGenre = translateGenres(item.genero);
 
               // Se o usuário já possui o jogo na coleção, reaproveita o card com EditGameModal e badge em alto destaque

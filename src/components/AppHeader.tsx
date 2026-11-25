@@ -67,6 +67,7 @@ export function AppHeader() {
     return (
       <Link
         to={to}
+        preload="intent"
         title={collapsed ? label : undefined}
         className={[
           "group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all",
