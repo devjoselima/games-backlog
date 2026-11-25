@@ -202,11 +202,18 @@ function scoreCandidate(row: IgdbCatalogRow, rawQuery: string, expandedQuery: st
   return score;
 }
 
-async function executeHybridIgdbSearch(rawTerm: string): Promise<IgdbCatalogRow[]> {
+async function executeHybridIgdbSearch(
+  rawTerm: string,
+  page = 1,
+  pageSize = 20,
+): Promise<IgdbCatalogRow[]> {
   const cleanRaw = rawTerm.replace(/"/g, "").trim();
   const lowerKey = cleanRaw.toLowerCase();
   const expanded = COMMON_ALIASES[lowerKey] || cleanRaw;
   const escapedExpanded = expanded.replace(/"/g, "");
+  const offset = (page - 1) * pageSize;
+  // Busca um pequeno buffer extra para compensar itens filtrados por game_type
+  const fetchLimit = pageSize + 8;
 
   const fields =
     "fields name, cover.image_id, genres.name, first_release_date, total_rating, total_rating_count, game_type;";
@@ -228,7 +235,7 @@ async function executeHybridIgdbSearch(rawTerm: string): Promise<IgdbCatalogRow[
       ? tokens.map((t) => `name ~ *"${t}"*`).join(" & ")
       : `name ~ *"${escapedExpanded}"*`;
 
-  const popularQuery = `${fields} where ${nameFilters} & cover != null & version_parent = null; sort total_rating_count desc; limit 30;`;
+  const popularQuery = `${fields} where ${nameFilters} & cover != null & version_parent = null; sort total_rating_count desc; limit ${fetchLimit}; offset ${offset};`;
   const popularRes = await igdbQuery<IgdbCatalogRow>("games", popularQuery, 30 * 60 * 1000);
 
   const byId = new Map<number, IgdbCatalogRow>();
@@ -238,9 +245,9 @@ async function executeHybridIgdbSearch(rawTerm: string): Promise<IgdbCatalogRow[
     }
   }
 
-  // Fallback para `search` apenas se o índice primário `name ~` não trouxer resultados
-  if (byId.size < 3) {
-    const fuzzyQuery = `search "${escapedExpanded}"; ${fields} where cover != null & version_parent = null; limit 25;`;
+  // Fallback para `search` apenas na página 1 se o índice primário `name ~` não trouxer resultados
+  if (page === 1 && byId.size < 3) {
+    const fuzzyQuery = `search "${escapedExpanded}"; ${fields} where cover != null & version_parent = null; limit ${fetchLimit};`;
     const fuzzyRes = await igdbQuery<IgdbCatalogRow>("games", fuzzyQuery, 30 * 60 * 1000);
     for (const item of fuzzyRes ?? []) {
       if (item?.id && item.cover?.image_id && !byId.has(item.id)) {
@@ -274,20 +281,21 @@ async function executeHybridIgdbSearch(rawTerm: string): Promise<IgdbCatalogRow[
     (a, b) => scoreCandidate(b, cleanRaw, expanded) - scoreCandidate(a, cleanRaw, expanded),
   );
 
-  return candidates;
+  return candidates.slice(0, pageSize);
 }
 
 export const searchGames = createServerFn({ method: "GET" })
-  .validator((input: { termo: string }) => ({
+  .validator((input: { termo: string; page?: number }) => ({
     termo: String(input?.termo ?? "").slice(0, 80),
+    page: Math.max(1, Number(input?.page ?? 1)),
   }))
   .handler(async ({ data }): Promise<GameSuggestion[]> => {
     const termo = data.termo.trim();
     if (termo.length < 2) return [];
 
     try {
-      const ranked = await executeHybridIgdbSearch(termo);
-      return ranked.slice(0, 15).map((j) => ({
+      const ranked = await executeHybridIgdbSearch(termo, data.page, 15);
+      return ranked.map((j) => ({
         id: String(j.id),
         nome: j.name,
         imagem: j.cover?.image_id ? imagemIgdb(j.cover.image_id, "cover_big") : null,
@@ -316,7 +324,7 @@ export const searchCatalogGames = createServerFn({ method: "GET" })
       let rows: IgdbCatalogRow[] = [];
 
       if (termo.length >= 2) {
-        const ranked = await executeHybridIgdbSearch(termo);
+        const ranked = await executeHybridIgdbSearch(termo, page, limit);
         if (sortBy === "rating") {
           ranked.sort((a, b) => (b.total_rating ?? 0) - (a.total_rating ?? 0));
         } else if (sortBy === "release") {
@@ -324,7 +332,7 @@ export const searchCatalogGames = createServerFn({ method: "GET" })
         } else if (sortBy === "name") {
           ranked.sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
         }
-        rows = ranked.slice(offset, offset + limit);
+        rows = ranked;
       } else {
         const nowUnix = Math.floor(Date.now() / 1000);
         let whereClause =

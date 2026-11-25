@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { infiniteQueryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownUp,
   ArrowLeft,
@@ -38,21 +38,23 @@ import {
 } from "@/lib/game-search.functions";
 import { translateGenres } from "@/routes/index";
 
-export const catalogSearchQueryOptions = (
+export const catalogInfiniteQueryOptions = (
   termo: string,
   sortBy: CatalogSortBy,
-  page: number,
 ) =>
-  queryOptions({
-    queryKey: ["catalog-search", termo, sortBy, page],
-    queryFn: () =>
+  infiniteQueryOptions({
+    queryKey: ["catalog-search-infinite", termo, sortBy],
+    queryFn: ({ pageParam = 1 }) =>
       searchCatalogGames({
         data: {
           termo,
           sortBy,
-          page,
+          page: pageParam,
         },
       }),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage, allPages) =>
+      lastPage.length >= 16 ? allPages.length + 1 : undefined,
     staleTime: 15 * 60 * 1000,
   });
 
@@ -68,7 +70,7 @@ export const Route = createFileRoute("/_authenticated/search")({
   }),
   loader: ({ context: { queryClient } }) => {
     void queryClient.prefetchQuery(gamesQuery);
-    void queryClient.prefetchQuery(catalogSearchQueryOptions("", "popularity", 1));
+    void queryClient.prefetchInfiniteQuery(catalogInfiniteQueryOptions("", "popularity"));
     return null;
   },
   component: SearchGamesPage,
@@ -91,42 +93,65 @@ function extractIgdbImageId(url: string | null | undefined): string | null {
 }
 
 function SearchGamesPage() {
-  const queryClient = useQueryClient();
   const { data: userGames = [] } = useQuery(gamesQuery);
   const [inputValue, setInputValue] = useState("");
   const [debouncedTerm, setDebouncedTerm] = useState("");
   const [sortBy, setSortBy] = useState<CatalogSortBy>("popularity");
   const [collectionFilter, setCollectionFilter] = useState<CollectionFilter>("all");
-  const [page, setPage] = useState(1);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const trimmed = inputValue.trim();
     if (trimmed === "") {
       setDebouncedTerm("");
-      setPage(1);
       return;
     }
     const timer = window.setTimeout(() => {
       setDebouncedTerm(trimmed);
-      setPage(1);
     }, 150);
     return () => window.clearTimeout(timer);
   }, [inputValue]);
 
   const {
-    data: catalogGames = [],
+    data,
     isLoading,
     isFetching,
-  } = useQuery(catalogSearchQueryOptions(debouncedTerm, sortBy, page));
+    isFetchingNextPage,
+    hasNextPage,
+    fetchNextPage,
+  } = useInfiniteQuery(catalogInfiniteQueryOptions(debouncedTerm, sortBy));
 
-  // Prefetch automático da próxima página em background para paginação instantânea (0ms)
-  useEffect(() => {
-    if (!isFetching && catalogGames.length === 20) {
-      void queryClient.prefetchQuery(
-        catalogSearchQueryOptions(debouncedTerm, sortBy, page + 1),
-      );
+  const catalogGames = useMemo(() => {
+    const seen = new Set<string>();
+    const list = [];
+    for (const pageItems of data?.pages ?? []) {
+      for (const item of pageItems) {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          list.push(item);
+        }
+      }
     }
-  }, [catalogGames.length, debouncedTerm, isFetching, page, queryClient, sortBy]);
+    return list;
+  }, [data]);
+
+  // IntersectionObserver para rolagem infinita automática
+  useEffect(() => {
+    const el = loadMoreRef.current;
+    if (!el || !hasNextPage || isFetchingNextPage || isLoading) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && hasNextPage && !isFetchingNextPage) {
+          void fetchNextPage();
+        }
+      },
+      { rootMargin: "450px" },
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [fetchNextPage, hasNextPage, isFetchingNextPage, isLoading, catalogGames.length]);
 
   // Associa cada item do catálogo ao jogo do usuário:
   // 1º pelo ID da capa da IGDB (diferencia Original vs Remake vs Remaster com mesmo nome)
@@ -319,7 +344,6 @@ function SearchGamesPage() {
                 value={sortBy}
                 onValueChange={(val) => {
                   setSortBy(val as CatalogSortBy);
-                  setPage(1);
                 }}
               >
                 <SelectTrigger className="h-8 w-[160px] rounded-lg border-border bg-surface text-xs font-medium">
@@ -391,14 +415,14 @@ function SearchGamesPage() {
 
                 return (
                   <EditGameModal
-                    key={`${debouncedTerm}-${sortBy}-${collectionFilter}-${page}-${item.id}`}
+                    key={`${debouncedTerm}-${sortBy}-${collectionFilter}-${item.id}`}
                     jogo={ownedGame}
                     capa={capa}
                   >
                     <div
                       role="button"
                       tabIndex={0}
-                      style={{ animationDelay: `${idx * 35}ms` }}
+                      style={{ animationDelay: `${(idx % 20) * 35}ms` }}
                       onKeyDown={(e) => {
                         if (e.target !== e.currentTarget) return;
                         if (e.key === "Enter" || e.key === " ") {
@@ -476,7 +500,7 @@ function SearchGamesPage() {
               // Jogo do catálogo IGDB ainda não cadastrado na coleção -> abre LogGameModal pré-preenchido
               return (
                 <LogGameModal
-                  key={`${debouncedTerm}-${sortBy}-${collectionFilter}-${page}-${item.id}`}
+                  key={`${debouncedTerm}-${sortBy}-${collectionFilter}-${item.id}`}
                   initialGame={{
                     nome: item.nome,
                     imagem: item.imagem,
@@ -488,7 +512,7 @@ function SearchGamesPage() {
                   <div
                     role="button"
                     tabIndex={0}
-                    style={{ animationDelay: `${idx * 35}ms` }}
+                    style={{ animationDelay: `${(idx % 20) * 35}ms` }}
                     onKeyDown={(e) => {
                       if (e.target !== e.currentTarget) return;
                       if (e.key === "Enter" || e.key === " ") {
@@ -529,32 +553,35 @@ function SearchGamesPage() {
               );
             })
           )}
+
+          {isFetchingNextPage &&
+            Array.from({ length: 5 }).map((_, idx) => (
+              <div
+                key={`next-skeleton-${idx}`}
+                className="flex flex-col overflow-hidden rounded-xl border border-border bg-surface"
+              >
+                <Skeleton className="aspect-[264/374] w-full rounded-none" />
+                <div className="p-3">
+                  <Skeleton className="h-4 w-4/5" />
+                </div>
+              </div>
+            ))}
         </div>
 
-        {/* Paginação */}
-        {!isLoading && (page > 1 || catalogGames.length === 20) && (
-          <div className="mt-8 flex items-center justify-center gap-4">
-            <button
-              type="button"
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={page === 1 || isFetching}
-              className="flex h-9 items-center justify-center rounded-md border border-border bg-surface px-4 text-xs font-semibold shadow-sm transition-colors hover:bg-surface-2 disabled:pointer-events-none disabled:opacity-50 cursor-pointer"
-            >
-              Anterior
-            </button>
-            <span className="text-xs font-medium text-muted-foreground">
-              Página <strong className="text-foreground">{page}</strong>
+        {/* Sentinela de Rolagem Infinita */}
+        <div ref={loadMoreRef} className="flex flex-col items-center justify-center py-6">
+          {isFetchingNextPage ? (
+            <div className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin text-primary" />
+              <span>Carregando mais jogos…</span>
+            </div>
+          ) : !isLoading && !hasNextPage && displayedGames.length > 0 ? (
+            <span className="text-xs text-muted-foreground/60">
+              Fim dos resultados ({displayedGames.length}{" "}
+              {displayedGames.length === 1 ? "jogo exibido" : "jogos exibidos"})
             </span>
-            <button
-              type="button"
-              onClick={() => setPage((p) => p + 1)}
-              disabled={catalogGames.length < 20 || isFetching}
-              className="flex h-9 items-center justify-center rounded-md border border-border bg-surface px-4 text-xs font-semibold shadow-sm transition-colors hover:bg-surface-2 disabled:pointer-events-none disabled:opacity-50 cursor-pointer"
-            >
-              Próxima
-            </button>
-          </div>
-        )}
+          ) : null}
+        </div>
       </main>
     </div>
   );
