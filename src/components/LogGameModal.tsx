@@ -59,7 +59,10 @@ export function LogGameModal({
   const blurTimerRef = useRef<number | null>(null);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const { data: games = [] } = useQuery(gamesQuery);
+  const { data: games = [] } = useQuery({
+    ...gamesQuery,
+    enabled: open,
+  });
 
   useEffect(() => {
     if (open && initialGame) {
@@ -80,7 +83,12 @@ export function LogGameModal({
     : null;
 
   useEffect(() => {
-    const t = window.setTimeout(() => setTermoBusca(search.trim()), 500);
+    const trimmed = search.trim();
+    if (!trimmed) {
+      setTermoBusca("");
+      return;
+    }
+    const t = window.setTimeout(() => setTermoBusca(trimmed), 280);
     return () => window.clearTimeout(t);
   }, [search]);
 
@@ -88,7 +96,7 @@ export function LogGameModal({
     queryKey: ["search-games", searchTerm],
     queryFn: () => searchGames({ data: { termo: searchTerm } }),
     enabled: searchTerm.length >= 2,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 15 * 60 * 1000,
   });
 
   useEffect(() => {
@@ -99,8 +107,8 @@ export function LogGameModal({
 
   const createMutation = useMutation({
     mutationFn: async () => {
-      const { data: sessao } = await supabase.auth.getUser();
-      const uid = sessao.user?.id;
+      const { data: sessao } = await supabase.auth.getSession();
+      const uid = sessao.session?.user?.id;
       if (!uid) throw new Error("Sessão expirada. Faça login novamente.");
       
       const isConcluido = form.status === "Zerado" || form.status === "Platinado";

@@ -190,6 +190,7 @@ export async function fetchGames(): Promise<Game[]> {
 export const gamesQuery = queryOptions({
   queryKey: ["games"],
   queryFn: fetchGames,
+  staleTime: 5 * 60 * 1000,
 });
 
 export function formatRating(nota: number | null) {
@@ -208,8 +209,9 @@ export type AnnualTrophies = {
 };
 
 export async function fetchAnnualTrophies(ano: number): Promise<AnnualTrophies | null> {
-  const { data: sessionData } = await supabase.auth.getUser();
-  const uid = sessionData.user?.id;
+  const { data: sessionData } = await supabase.auth.getSession();
+  const user = sessionData.session?.user;
+  const uid = user?.id;
   if (!uid) return null;
 
   const { data, error } = await supabase
@@ -220,14 +222,14 @@ export async function fetchAnnualTrophies(ano: number): Promise<AnnualTrophies |
     .maybeSingle();
 
   if (error) {
-    const fallbackMeta = sessionData.user?.user_metadata?.[`trofeus_${ano}`];
+    const fallbackMeta = user?.user_metadata?.[`trofeus_${ano}`];
     if (fallbackMeta) return fallbackMeta as AnnualTrophies;
     return null;
   }
 
   if (data) return data as AnnualTrophies;
 
-  const fallbackMeta = sessionData.user?.user_metadata?.[`trofeus_${ano}`];
+  const fallbackMeta = user?.user_metadata?.[`trofeus_${ano}`];
   return (fallbackMeta as AnnualTrophies) ?? null;
 }
 
@@ -235,11 +237,12 @@ export const annualTrophiesQuery = (ano: number) =>
   queryOptions({
     queryKey: ["annual-trophies", ano],
     queryFn: () => fetchAnnualTrophies(ano),
+    staleTime: 5 * 60 * 1000,
   });
 
 export async function fetchAllAnnualTrophies(): Promise<AnnualTrophies[]> {
-  const { data: sessionData } = await supabase.auth.getUser();
-  const uid = sessionData.user?.id;
+  const { data: sessionData } = await supabase.auth.getSession();
+  const uid = sessionData.session?.user?.id;
   if (!uid) return [];
 
   const { data, error } = await supabase
@@ -255,6 +258,7 @@ export async function fetchAllAnnualTrophies(): Promise<AnnualTrophies[]> {
 export const allAnnualTrophiesQuery = queryOptions({
   queryKey: ["annual-trophies", "all"],
   queryFn: fetchAllAnnualTrophies,
+  staleTime: 5 * 60 * 1000,
 });
 
 export function formatEstimate(hours: number | null | undefined): string {

@@ -189,9 +189,10 @@ function Perfil() {
   }, [games, isLoading, queryClient]);
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data }) => {
-      setUserEmail(data.user?.email || "usuario@email.com");
-      setUserName(data.user?.user_metadata?.name || "");
+    supabase.auth.getSession().then(({ data }) => {
+      const user = data.session?.user;
+      setUserEmail(user?.email || "usuario@email.com");
+      setUserName(user?.user_metadata?.name || "");
     });
   }, []);
 
