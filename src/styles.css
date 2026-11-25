@@ -5,9 +5,8 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * Design system — "Planilha de Jogos Zerados"
- * Backloggd-inspired: near-black neutral surfaces, soft coral/pink accent,
- * clean sans typography, minimal chrome. All colors in oklch.
+ * Design system — Deep Obsidian Black surfaces (#0B0B10 / #111118)
+ * with original Rose/Ember accent palette (#F43F5E).
  */
 
 @theme inline {
@@ -62,26 +61,26 @@
 
 :root {
   --radius: 0.5rem;
-  --background: #16181C;
-  --foreground: #F8FAFC;
-  --surface: #1C1F26;
-  --surface-2: #232730;
-  --card: #1C1F26;
-  --card-foreground: #F8FAFC;
-  --popover: #1C1F26;
-  --popover-foreground: #F8FAFC;
+  --background: #0B0B10;
+  --foreground: #F4F4F8;
+  --surface: #111118;
+  --surface-2: #171722;
+  --card: #111118;
+  --card-foreground: #F4F4F8;
+  --popover: #14141E;
+  --popover-foreground: #F4F4F8;
   --primary: #F43F5E;
   --primary-foreground: #FFFFFF;
-  --secondary: #232730;
-  --secondary-foreground: #F8FAFC;
-  --muted: #232730;
-  --muted-foreground: #94A3B8;
-  --accent: #232730;
-  --accent-foreground: #F8FAFC;
+  --secondary: #171722;
+  --secondary-foreground: #F4F4F8;
+  --muted: #171722;
+  --muted-foreground: #8E92A4;
+  --accent: #24161D;
+  --accent-foreground: #F4F4F8;
   --destructive: #EF4444;
   --destructive-foreground: #FFFFFF;
-  --border: #2D323E;
-  --input: #232730;
+  --border: #1F1F2E;
+  --input: #171722;
   --ring: #F43F5E;
   --ember: #F43F5E;
   --ember-foreground: #FFFFFF;
@@ -91,18 +90,22 @@
   --chart-3: #10B981;
   --chart-4: #F59E0B;
   --chart-5: #3B82F6;
-  --sidebar: #1A1D24;
-  --sidebar-foreground: #F8FAFC;
+  --sidebar: #0D0D14;
+  --sidebar-foreground: #F4F4F8;
   --sidebar-primary: #F43F5E;
   --sidebar-primary-foreground: #FFFFFF;
-  --sidebar-accent: #232730;
-  --sidebar-accent-foreground: #F8FAFC;
-  --sidebar-border: #2D323E;
+  --sidebar-accent: #171722;
+  --sidebar-accent-foreground: #F4F4F8;
+  --sidebar-border: #1F1F2E;
   --sidebar-ring: #F43F5E;
+  --sidebar-width: 15rem;
 
-  --gradient-bar: linear-gradient(180deg, #232730, #1A1D24);
-  --gradient-hero: linear-gradient(100deg, #2A1A24, #1A1D24 65%);
-  --shadow-panel: 0 1px 0 0 rgba(255,255,255,0.03) inset, 0 10px 30px -18px rgba(0,0,0,0.8);
+  --gradient-bar: linear-gradient(180deg, #171722, #111118);
+  --gradient-hero:
+    radial-gradient(ellipse 65% 90% at 18% 0%, rgba(244, 63, 94, 0.2), transparent 65%),
+    radial-gradient(ellipse 60% 85% at 78% 15%, rgba(225, 29, 72, 0.14), transparent 70%),
+    linear-gradient(180deg, #1A1016 0%, #0D0D14 100%);
+  --shadow-panel: 0 1px 0 0 rgba(255,255,255,0.025) inset, 0 12px 32px -18px rgba(0,0,0,0.85);
 }
 
 .dark {
@@ -119,6 +122,13 @@
     color: var(--color-foreground);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+  }
+
+  @media (min-width: 768px) {
+    body {
+      padding-left: var(--sidebar-width, 15rem);
+      transition: padding-left 200ms ease;
+    }
   }
 
   h1,
@@ -148,4 +158,45 @@
   background-image: var(--gradient-hero);
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) + 4px);
+}
+
+@keyframes card-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes skeleton-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@utility animate-card-enter {
+  animation: card-enter 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@utility shimmer-sweep {
+  position: relative;
+  overflow: hidden;
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.06) 50%,
+      transparent 100%
+    );
+    animation: skeleton-shimmer 1.6s infinite;
+  }
 }

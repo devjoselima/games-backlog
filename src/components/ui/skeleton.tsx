@@ -1,8 +1,13 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 function Skeleton({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("animate-pulse rounded-md bg-white/[0.07]", className)} {...props} />;
+  return (
+    <div
+      className={cn("shimmer-sweep animate-pulse rounded-md bg-white/[0.06]", className)}
+      {...props}
+    />
+  );
 }
 
 function LazyCoverImage({
@@ -18,6 +23,15 @@ function LazyCoverImage({
 }) {
   const [loaded, setLoaded] = useState(false);
   const [errored, setErrored] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  useEffect(() => {
+    setLoaded(false);
+    setErrored(false);
+    if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
+      setLoaded(true);
+    }
+  }, [src]);
 
   if (!src || errored) {
     return (
@@ -31,6 +45,7 @@ function LazyCoverImage({
     <div className="relative h-full w-full overflow-hidden bg-surface-2">
       {!loaded && <Skeleton className="absolute inset-0 h-full w-full rounded-none" />}
       <img
+        ref={imgRef}
         src={src}
         alt={alt}
         loading="lazy"
@@ -38,8 +53,8 @@ function LazyCoverImage({
         onLoad={() => setLoaded(true)}
         onError={() => setErrored(true)}
         className={cn(
-          "h-full w-full object-cover transition-opacity duration-300",
-          loaded ? "opacity-100" : "opacity-0",
+          "h-full w-full object-cover transition-all duration-500 ease-out",
+          loaded ? "scale-100 opacity-100 blur-0" : "scale-105 opacity-0 blur-sm",
           className,
         )}
       />

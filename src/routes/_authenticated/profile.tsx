@@ -31,6 +31,9 @@ import {
   ListOrdered,
   Plus,
   RotateCcw,
+  LayoutGrid,
+  List,
+  Flag,
 } from "lucide-react";
 import { toast } from "sonner";
 import { EditGameModal } from "@/components/EditGameModal";
@@ -90,6 +93,7 @@ function Perfil() {
   const [yearFilter, setYearFilter] = useState<string>("All");
   const [platformFilter, setPlatformFilter] = useState<string>("All");
   const [textFilter, setTextFilter] = useState<string>("");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [queueOpen, setQueueOpen] = useState(false);
   const [userEmail, setUserEmail] = useState("");
   const [userName, setUserName] = useState("");
@@ -424,7 +428,7 @@ function Perfil() {
     label: string;
     count: number;
     Icon: typeof Trophy;
-    activeClass: string;
+    accentColor: string;
     badgeClass: string;
   }> = [
     {
@@ -432,15 +436,15 @@ function Perfil() {
       label: "Backlog",
       count: backlog.length,
       Icon: Hourglass,
-      activeClass: "border-amber-400 text-amber-400 bg-amber-500/10",
+      accentColor: "text-amber-400",
       badgeClass: "bg-amber-500/20 text-amber-400",
     },
     {
       id: "Zerados",
       label: "Zerados",
       count: completed.length,
-      Icon: CheckCircle2,
-      activeClass: "border-primary text-primary bg-primary/10",
+      Icon: Flag,
+      accentColor: "text-primary",
       badgeClass: "bg-primary/20 text-primary",
     },
     {
@@ -448,7 +452,7 @@ function Perfil() {
       label: "Platinados",
       count: platinum.length,
       Icon: Trophy,
-      activeClass: "border-platinum text-platinum bg-platinum/10",
+      accentColor: "text-platinum",
       badgeClass: "bg-platinum/20 text-platinum",
     },
     {
@@ -456,50 +460,60 @@ function Perfil() {
       label: "Jogando",
       count: playing.length,
       Icon: Gamepad2,
-      activeClass: "border-emerald-400 text-emerald-400 bg-emerald-500/10",
+      accentColor: "text-emerald-400",
       badgeClass: "bg-emerald-500/20 text-emerald-400",
     },
   ];
+
+  const userPlatforms = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const g of games) {
+      if (g.plataforma) {
+        counts.set(g.plataforma, (counts.get(g.plataforma) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([p]) => p);
+  }, [games]);
 
   return (
     <div className="min-h-screen bg-background">
       <AppHeader />
 
-      <main className="mx-auto max-w-6xl space-y-6 px-5 py-8">
-        {/* Topo de Navegação */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <Link
-            to="/"
-            className="inline-flex items-center gap-2 rounded-md border border-border bg-surface-2 px-3.5 py-2 text-xs font-semibold text-foreground transition-colors hover:border-primary/50 hover:text-primary"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Voltar para a Dashboard
-          </Link>
-
-          <SteamSyncModal
-            onSync={handleSteamSync}
-            isSyncing={isSyncingSteam}
-            pendingResults={syncResults}
-            onConfirm={handleConfirmSync}
-            onCancel={() => setSyncResults(null)}
-          >
-            <button
-              type="button"
-              disabled={isSyncingSteam}
-              className="inline-flex items-center gap-2 rounded-lg border border-[#66c0f4]/30 bg-[#171a21] px-4 py-2 text-xs font-semibold text-[#66c0f4] shadow-sm transition-colors hover:bg-[#2a475e] disabled:opacity-50 cursor-pointer"
+      <main className="mx-auto max-w-6xl space-y-5 px-5 py-8">
+        {/* YGP Unified Profile Hero + Stats Strip + Underline Tabs */}
+        <section className="relative overflow-hidden rounded-2xl border border-border bg-[image:var(--gradient-hero)] shadow-2xl">
+          {/* Top Bar inside Hero */}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-6 pt-5">
+            <Link
+              to="/"
+              className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-black/30 px-3 py-1.5 text-xs font-semibold text-muted-foreground backdrop-blur-sm transition-colors hover:border-primary/50 hover:text-foreground"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${isSyncingSteam ? "animate-spin" : ""}`} />
-              {isSyncingSteam ? "Sincronizando Steam…" : "Sincronizar steam"}
-            </button>
-          </SteamSyncModal>
-        </div>
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Dashboard
+            </Link>
 
-        {/* Profile Hero Card */}
-        <section className="relative overflow-hidden rounded-2xl border border-primary/25 bg-gradient-to-br from-[#281822] via-surface to-surface p-6 sm:p-8 shadow-lg">
-          <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-            {/* Avatar + Identificação */}
-            <div className="flex flex-col sm:flex-row items-center gap-5 text-center sm:text-left">
-              <div className="h-24 w-24 shrink-0 overflow-hidden rounded-full border-2 border-background ring-4 ring-primary/20 shadow-xl bg-surface-2">
+            <SteamSyncModal
+              onSync={handleSteamSync}
+              isSyncing={isSyncingSteam}
+              pendingResults={syncResults}
+              onConfirm={handleConfirmSync}
+              onCancel={() => setSyncResults(null)}
+            >
+              <button
+                type="button"
+                disabled={isSyncingSteam}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-black/40 px-3.5 py-1.5 text-xs font-semibold text-[#66c0f4] shadow-sm backdrop-blur-sm transition-colors hover:border-[#66c0f4]/50 hover:bg-[#1b2838] disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isSyncingSteam ? "animate-spin" : ""}`} />
+                {isSyncingSteam ? "Sincronizando Steam…" : "Sincronizar steam"}
+              </button>
+            </SteamSyncModal>
+          </div>
+
+          {/* Avatar + Identificação YGP */}
+          <div className="flex flex-col gap-6 px-6 py-6 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col items-center gap-5 text-center sm:flex-row sm:text-left">
+              <div className="h-24 w-24 shrink-0 overflow-hidden rounded-full border-2 border-white/15 bg-surface-2 shadow-2xl ring-4 ring-primary/20">
                 <img
                   src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${userEmail}&backgroundColor=ffdfbf`}
                   alt="Avatar"
@@ -507,18 +521,14 @@ function Perfil() {
                 />
               </div>
 
-              <div className="space-y-1">
-                <span className="text-[11px] font-semibold uppercase tracking-widest text-primary">
-                  Perfil & Coleção
-                </span>
-
+              <div className="space-y-2">
                 {isEditingName ? (
-                  <div className="flex items-center justify-center sm:justify-start gap-2">
+                  <div className="flex items-center justify-center gap-2 sm:justify-start">
                     <input
                       type="text"
                       value={editNameValue}
                       onChange={(e) => setEditNameValue(e.target.value)}
-                      className="font-display text-xl font-bold bg-background border border-border rounded-md px-3 py-1 text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                      className="rounded-md border border-border bg-background px-3 py-1 font-display text-xl font-bold text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                       autoFocus
                       onKeyDown={(e) => {
                         if (e.key === "Enter") saveName();
@@ -527,22 +537,22 @@ function Perfil() {
                     />
                     <button
                       onClick={saveName}
-                      className="p-2 text-emerald-400 hover:bg-emerald-500/10 rounded-md transition-colors cursor-pointer"
+                      className="rounded-md p-2 text-emerald-400 transition-colors hover:bg-emerald-500/10 cursor-pointer"
                       title="Salvar"
                     >
-                      <Check className="w-4 h-4" />
+                      <Check className="h-4 w-4" />
                     </button>
                     <button
                       onClick={() => setIsEditingName(false)}
-                      className="p-2 text-muted-foreground hover:bg-surface-2 rounded-md transition-colors cursor-pointer"
+                      className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-surface-2 cursor-pointer"
                       title="Cancelar"
                     >
-                      <X className="w-4 h-4" />
+                      <X className="h-4 w-4" />
                     </button>
                   </div>
                 ) : (
-                  <div className="flex items-center justify-center sm:justify-start gap-2.5 group">
-                    <h1 className="font-display text-2xl sm:text-3xl font-bold text-foreground">
+                  <div className="group flex items-center justify-center gap-2.5 sm:justify-start">
+                    <h1 className="font-display text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
                       {name}
                     </h1>
                     <button
@@ -550,182 +560,224 @@ function Perfil() {
                         setEditNameValue(name);
                         setIsEditingName(true);
                       }}
-                      className="p-1.5 text-muted-foreground hover:text-foreground hover:bg-surface-2 rounded-md transition-colors cursor-pointer"
+                      className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-white/10 hover:text-foreground cursor-pointer"
                       title="Editar nome"
                     >
-                      <Pencil className="w-3.5 h-3.5" />
+                      <Pencil className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 )}
 
-                <p className="text-xs text-muted-foreground">
-                  {games.length} {games.length === 1 ? "jogo cadastrado" : "jogos cadastrados"} ·{" "}
-                  {totalHoursAll}h registradas no total
-                </p>
+                {/* Platform Badges */}
+                {userPlatforms.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 sm:justify-start">
+                    {userPlatforms.map((plat) => (
+                      <span
+                        key={plat}
+                        className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                          plat === "PSN"
+                            ? "border-blue-500/40 bg-blue-600/20 text-blue-300"
+                            : plat === "Steam"
+                              ? "border-sky-400/30 bg-[#171a21]/80 text-[#66c0f4]"
+                              : "border-white/10 bg-white/5 text-muted-foreground"
+                        }`}
+                      >
+                        {plat}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* Contadores rápidos estilo YGP */}
+                <div className="flex flex-wrap items-center justify-center gap-4 pt-0.5 text-xs sm:justify-start">
+                  <span>
+                    <strong className="font-display font-bold text-foreground">
+                      {games.length}
+                    </strong>{" "}
+                    <span className="text-muted-foreground">Jogos</span>
+                  </span>
+                  <span>
+                    <strong className="font-display font-bold text-foreground">
+                      {completed.length}
+                    </strong>{" "}
+                    <span className="text-muted-foreground">Finalizados</span>
+                  </span>
+                  <span>
+                    <strong className="font-display font-bold text-foreground">
+                      {platinum.length}
+                    </strong>{" "}
+                    <span className="text-muted-foreground">Platinas</span>
+                  </span>
+                </div>
               </div>
             </div>
+          </div>
 
-            {/* Resumo Rápido Interativo */}
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <button
-                type="button"
-                onClick={() => changeTab("Backlog")}
-                className={`flex flex-col items-center justify-center rounded-xl border px-4 py-3 transition-all cursor-pointer ${
-                  activeTab === "Backlog"
-                    ? "border-amber-400/60 bg-amber-500/15 shadow-sm"
-                    : "border-border/60 bg-background/40 hover:border-amber-400/30"
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-amber-400">
-                  <Hourglass className="h-3.5 w-3.5" />
-                  <span className="font-display text-xl font-bold tabular-nums text-foreground">
-                    {backlog.length}
-                  </span>
-                </div>
-                <span className="mt-0.5 text-[11px] font-medium text-muted-foreground">
-                  Backlog
-                </span>
-              </button>
+          {/* YGP Horizontal Stats Bar */}
+          <div className="grid grid-cols-2 gap-2 border-t border-border/80 bg-[#0D0D14]/80 px-6 py-3.5 sm:grid-cols-3 md:flex md:flex-wrap md:items-center md:justify-between">
+            <div className="flex items-center gap-2 text-xs">
+              <Gamepad2 className="h-4 w-4 text-primary" />
+              <span className="font-display text-sm font-bold tabular-nums text-foreground">
+                {games.length}
+              </span>
+              <span className="text-muted-foreground">Jogos</span>
+            </div>
 
-              <button
-                type="button"
-                onClick={() => changeTab("Zerados")}
-                className={`flex flex-col items-center justify-center rounded-xl border px-4 py-3 transition-all cursor-pointer ${
-                  activeTab === "Zerados"
-                    ? "border-primary/60 bg-primary/15 shadow-sm"
-                    : "border-border/60 bg-background/40 hover:border-primary/30"
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-primary">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  <span className="font-display text-xl font-bold tabular-nums text-foreground">
-                    {completed.length}
-                  </span>
-                </div>
-                <span className="mt-0.5 text-[11px] font-medium text-muted-foreground">
-                  Zerados
-                </span>
-              </button>
+            <button
+              type="button"
+              onClick={() => changeTab("Zerados")}
+              className="flex items-center gap-2 text-xs transition-opacity hover:opacity-80 cursor-pointer"
+            >
+              <Flag className="h-4 w-4 text-primary" />
+              <span className="font-display text-sm font-bold tabular-nums text-foreground">
+                {completed.length}
+              </span>
+              <span className="text-muted-foreground">Finalizados</span>
+            </button>
 
-              <button
-                type="button"
-                onClick={() => changeTab("Platinados")}
-                className={`flex flex-col items-center justify-center rounded-xl border px-4 py-3 transition-all cursor-pointer ${
-                  activeTab === "Platinados"
-                    ? "border-platinum/60 bg-platinum/15 shadow-sm"
-                    : "border-border/60 bg-background/40 hover:border-platinum/30"
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-platinum">
-                  <Trophy className="h-3.5 w-3.5" />
-                  <span className="font-display text-xl font-bold tabular-nums text-platinum">
-                    {platinum.length}
-                  </span>
-                </div>
-                <span className="mt-0.5 text-[11px] font-medium text-muted-foreground">
-                  Platinados
-                </span>
-              </button>
+            <button
+              type="button"
+              onClick={() => changeTab("Platinados")}
+              className="flex items-center gap-2 text-xs transition-opacity hover:opacity-80 cursor-pointer"
+            >
+              <Trophy className="h-4 w-4 text-platinum" />
+              <span className="font-display text-sm font-bold tabular-nums text-foreground">
+                {platinum.length}
+              </span>
+              <span className="text-muted-foreground">Platinas</span>
+            </button>
 
-              <button
-                type="button"
-                onClick={() => changeTab("Jogando")}
-                className={`flex flex-col items-center justify-center rounded-xl border px-4 py-3 transition-all cursor-pointer ${
-                  activeTab === "Jogando"
-                    ? "border-emerald-400/60 bg-emerald-500/15 shadow-sm"
-                    : "border-border/60 bg-background/40 hover:border-emerald-400/30"
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-emerald-400">
-                  <Gamepad2 className="h-3.5 w-3.5" />
-                  <span className="font-display text-xl font-bold tabular-nums text-foreground">
-                    {playing.length}
-                  </span>
-                </div>
-                <span className="mt-0.5 text-[11px] font-medium text-muted-foreground">
-                  Jogando
-                </span>
-              </button>
+            <button
+              type="button"
+              onClick={() => changeTab("Backlog")}
+              className="flex items-center gap-2 text-xs transition-opacity hover:opacity-80 cursor-pointer"
+            >
+              <Hourglass className="h-4 w-4 text-amber-400" />
+              <span className="font-display text-sm font-bold tabular-nums text-foreground">
+                {backlog.length}
+              </span>
+              <span className="text-muted-foreground">Backlog</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => changeTab("Jogando")}
+              className="flex items-center gap-2 text-xs transition-opacity hover:opacity-80 cursor-pointer"
+            >
+              <Gamepad2 className="h-4 w-4 text-emerald-400" />
+              <span className="font-display text-sm font-bold tabular-nums text-foreground">
+                {playing.length}
+              </span>
+              <span className="text-muted-foreground">Jogando</span>
+            </button>
+
+            <div className="flex items-center gap-2 text-xs">
+              <Clock className="h-4 w-4 text-primary" />
+              <span className="font-display text-sm font-bold tabular-nums text-foreground">
+                {totalHoursAll}h
+              </span>
+              <span className="text-muted-foreground">Horas</span>
             </div>
           </div>
-        </section>
 
-        {/* Barra de Abas e Filtros */}
-        <section className="panel flex flex-col gap-4 p-4 sm:flex-row sm:items-end sm:justify-between">
-          {/* Abas */}
-          <nav className="flex flex-wrap gap-2">
-            {tabsConfig.map(({ id, label, count, Icon, activeClass, badgeClass }) => {
+          {/* YGP Underline Navigation Tabs */}
+          <nav className="flex overflow-x-auto border-t border-border/80 bg-[#0A0A10]/95 px-4">
+            {tabsConfig.map(({ id, label, count, Icon, badgeClass }) => {
               const isActive = activeTab === id;
               return (
                 <button
                   key={id}
                   type="button"
                   onClick={() => changeTab(id)}
-                  className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                  className={`relative inline-flex shrink-0 items-center gap-2 px-5 py-3.5 text-xs font-semibold transition-colors cursor-pointer ${
                     isActive
-                      ? activeClass
-                      : "border-transparent bg-surface-2/60 text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+                      ? "text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className={`h-3.5 w-3.5 ${isActive ? "text-primary" : ""}`} />
                   <span>{label}</span>
                   <span
                     className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
-                      isActive ? badgeClass : "bg-background/60 text-muted-foreground"
+                      isActive ? badgeClass : "bg-surface-2 text-muted-foreground"
                     }`}
                   >
                     {count}
                   </span>
+                  {isActive && (
+                    <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-primary shadow-[0_0_10px_#f43f5e]" />
+                  )}
                 </button>
               );
             })}
           </nav>
+        </section>
 
-          {/* Filtros com Label */}
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="flex flex-col gap-1">
-              <label
-                htmlFor="filter-name"
-                className="text-[11px] font-medium text-muted-foreground"
-              >
-                Buscar
-              </label>
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                <input
-                  id="filter-name"
-                  type="text"
-                  placeholder="Nome do jogo..."
-                  value={textFilter}
-                  onChange={(e) => {
-                    setTextFilter(e.target.value);
+        {/* Barra de Busca e Filtros estilo YGP */}
+        <section className="space-y-3">
+          {/* Linha 1: Busca full-width + Toggle Grade/Lista */}
+          <div className="flex items-center gap-2.5">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <input
+                id="filter-name"
+                type="text"
+                placeholder="Buscar jogo na coleção..."
+                value={textFilter}
+                onChange={(e) => {
+                  setTextFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="h-10 w-full rounded-xl border border-border bg-surface pl-10 pr-9 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary/60 focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+              {textFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTextFilter("");
                     setPage(1);
                   }}
-                  className="h-9 w-[180px] rounded-md border border-border bg-surface-2 pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-                {textFilter && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTextFilter("");
-                      setPage(1);
-                    }}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-                    title="Limpar busca"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                  title="Limpar busca"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
 
-            
+            {/* Botões de visualização Grade / Lista (inspirados no YGP) */}
+            <div className="flex items-center rounded-xl border border-border bg-surface p-1">
+              <button
+                type="button"
+                onClick={() => setViewMode("grid")}
+                title="Visualização em grade"
+                className={`rounded-lg p-2 transition-colors cursor-pointer ${
+                  viewMode === "grid"
+                    ? "bg-primary/20 text-primary"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <LayoutGrid className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("list")}
+                title="Visualização em lista detalhada"
+                className={`rounded-lg p-2 transition-colors cursor-pointer ${
+                  viewMode === "list"
+                    ? "bg-primary/20 text-primary"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <List className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
 
-            {availablePlatforms.length > 0 && (
-              <div className="flex flex-col gap-1">
-                <label className="text-[11px] font-medium text-muted-foreground">
-                  Plataforma
-                </label>
+          {/* Linha 2: Filtros em pílula + Minha fila / contador */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {availablePlatforms.length > 0 && (
                 <Select
                   value={platformFilter}
                   onValueChange={(val) => {
@@ -733,11 +785,11 @@ function Perfil() {
                     setPage(1);
                   }}
                 >
-                  <SelectTrigger className="h-9 w-[135px] border-border bg-surface-2 text-xs">
-                    <SelectValue placeholder="Plataforma" />
+                  <SelectTrigger className="h-8 w-[145px] rounded-lg border-border bg-surface text-xs font-medium">
+                    <SelectValue placeholder="Plataformas" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="All">Todas</SelectItem>
+                    <SelectItem value="All">Todas plataformas</SelectItem>
                     {availablePlatforms.map((plat) => (
                       <SelectItem key={plat} value={plat}>
                         {plat}
@@ -745,14 +797,9 @@ function Perfil() {
                     ))}
                   </SelectContent>
                 </Select>
-              </div>
-            )}
+              )}
 
-            {availableYears.length > 0 && (
-              <div className="flex flex-col gap-1">
-                <label className="text-[11px] font-medium text-muted-foreground">
-                  Ano
-                </label>
+              {availableYears.length > 0 && (
                 <Select
                   value={yearFilter}
                   onValueChange={(val) => {
@@ -760,11 +807,11 @@ function Perfil() {
                     setPage(1);
                   }}
                 >
-                  <SelectTrigger className="h-9 w-[110px] border-border bg-surface-2 text-xs">
+                  <SelectTrigger className="h-8 w-[125px] rounded-lg border-border bg-surface text-xs font-medium">
                     <SelectValue placeholder="Ano" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="All">Todos</SelectItem>
+                    <SelectItem value="All">Todos os anos</SelectItem>
                     {availableYears.map((year) => (
                       <SelectItem key={year} value={String(year)}>
                         {year}
@@ -772,27 +819,44 @@ function Perfil() {
                     ))}
                   </SelectContent>
                 </Select>
-              </div>
-            )}
+              )}
 
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={() => {
-                  setTextFilter("");
-                  setPlatformFilter("All");
-                  setYearFilter("All");
-                  setPage(1);
-                }}
-                className="h-9 rounded-md border border-border bg-surface-2 px-3 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
-              >
-                Limpar
-              </button>
-            )}
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTextFilter("");
+                    setPlatformFilter("All");
+                    setYearFilter("All");
+                    setPage(1);
+                  }}
+                  className="h-8 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground cursor-pointer"
+                >
+                  Limpar filtros
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <span className="text-xs text-muted-foreground">
+                {filteredGames.length} {filteredGames.length === 1 ? "jogo" : "jogos"}
+              </span>
+              {activeTab === "Backlog" && !isLoading && (
+                <button
+                  type="button"
+                  onClick={() => setQueueOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-400 transition-colors hover:bg-amber-500/20 cursor-pointer"
+                >
+                  <ListOrdered className="h-3.5 w-3.5" />
+                  Minha fila
+                  <span className="rounded-full bg-amber-400 px-1.5 text-[10px] font-bold tabular-nums text-black">
+                    {queueTotalCount}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
         </section>
-
-
 
         {/* Minha fila (ordem do usuário) — menu lateral + botão flutuante */}
         <BacklogQueueDrawer
@@ -807,27 +871,14 @@ function Perfil() {
           }}
         />
 
-        {activeTab === "Backlog" && !isLoading && (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-muted-foreground">
-              {filteredGames.length} {filteredGames.length === 1 ? "jogo" : "jogos"} no backlog
-            </span>
-            <button
-              type="button"
-              onClick={() => setQueueOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-400 transition-colors hover:bg-amber-500/20 cursor-pointer"
-            >
-              <ListOrdered className="h-3.5 w-3.5" />
-              Minha fila
-              <span className="rounded-full bg-amber-400 px-1.5 text-[10px] font-bold tabular-nums text-black">
-                {queueTotalCount}
-              </span>
-            </button>
-          </div>
-        )}
-
-        {/* Grade de Jogos */}
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+        {/* Grade ou Lista de Jogos (estilo YGP) */}
+        <div
+          className={
+            viewMode === "list"
+              ? "flex flex-col gap-3"
+              : "grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5"
+          }
+        >
           {isLoading ? (
             Array.from({ length: 10 }).map((_, idx) => (
               <div
@@ -864,7 +915,7 @@ function Perfil() {
               )}
             </div>
           ) : (
-            pagedGames.map((j) => {
+            pagedGames.map((j, idx) => {
               const capa = getPortrait(j.imagem);
               const dateToDisplay =
                 activeTab === "Platinados"
@@ -873,16 +924,210 @@ function Perfil() {
               const fallbackYear = getGameYearForTab(j, activeTab);
               const isBacklogTab = activeTab === "Backlog";
               const queueRank = isBacklogTab ? queueRankMap.get(j.id) ?? null : null;
+              const hasTrophies =
+                j.trofeus_totais !== null &&
+                j.trofeus_totais !== undefined &&
+                j.trofeus_totais > 0;
+              const trophyPct = hasTrophies
+                ? Math.min(
+                    100,
+                    Math.round(((j.trofeus_obtidos ?? 0) / (j.trofeus_totais as number)) * 100),
+                  )
+                : null;
               const stop = (e: React.SyntheticEvent) => {
                 e.stopPropagation();
                 e.preventDefault();
               };
 
+              if (viewMode === "list") {
+                return (
+                  <EditGameModal key={`${activeTab}-${page}-${viewMode}-${j.id}`} jogo={j} capa={capa}>
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      style={{ animationDelay: `${idx * 35}ms` }}
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return;
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          (e.currentTarget as HTMLElement).click();
+                        }
+                      }}
+                      className="animate-card-enter group flex items-center gap-4 rounded-xl border border-border bg-surface p-3.5 text-left transition-all hover:border-primary/50 hover:bg-surface-2/60 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      <div className="relative h-20 w-14 shrink-0 overflow-hidden rounded-lg border border-border bg-surface-2">
+                        <LazyCoverImage
+                          src={capa}
+                          alt={j.nome}
+                          fallbackText={j.nome}
+                          className="transition-transform duration-300 group-hover:scale-105"
+                        />
+                      </div>
+
+                      <div className="flex min-w-0 flex-1 flex-col gap-2">
+                        {/* Linha 1: Título + Pílulas de status estilo YGP */}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
+                            <h3 className="truncate font-display text-sm sm:text-base font-bold text-foreground transition-colors group-hover:text-primary">
+                              {j.nome}
+                            </h3>
+
+                            {j.status === "Jogando" && (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-400">
+                                <Gamepad2 className="h-3 w-3" />
+                                Jogando
+                              </span>
+                            )}
+                            {(j.status === "Zerado" || j.status === "Platinado") && (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-primary/35 bg-primary/15 px-2 py-0.5 text-[10px] font-bold text-primary">
+                                <Flag className="h-3 w-3" />
+                                Finalizado
+                              </span>
+                            )}
+                            {j.status === "Platinado" && (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-platinum/40 bg-platinum/15 px-2 py-0.5 text-[10px] font-bold text-platinum">
+                                <Trophy className="h-3 w-3" />
+                                Platinado
+                              </span>
+                            )}
+                            {queueRank !== null && (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-400">
+                                <ListOrdered className="h-3 w-3" />#{queueRank}
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Ações rápidas em lista */}
+                          {isBacklogTab && (
+                            <div className="flex items-center gap-1.5">
+                              {queueRank === null && (
+                                <button
+                                  type="button"
+                                  title="Adicionar ao fim da sua fila"
+                                  onPointerDown={(e) => e.stopPropagation()}
+                                  onClick={(e) => {
+                                    stop(e);
+                                    void queueActions.add(j);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/15 px-2 py-1 text-[11px] font-bold text-amber-400 hover:bg-amber-500/25 cursor-pointer"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                  Fila
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                title="Começar a jogar"
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  stop(e);
+                                  void queueActions.startPlaying(j, () => changeTab("Jogando"));
+                                }}
+                                className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-bold text-white hover:bg-primary/90 cursor-pointer"
+                              >
+                                <Play className="h-3 w-3 fill-white" />
+                                Jogar
+                              </button>
+                            </div>
+                          )}
+
+                          {activeTab === "Jogando" && (
+                            <button
+                              type="button"
+                              title="Voltar para a fila do backlog"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                stop(e);
+                                void queueActions.pauseToQueue(j);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-2 px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:border-amber-400 hover:text-amber-400 cursor-pointer"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              Fila
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Linha 2: Metadados separados por divisores verticais estilo YGP */}
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                          {j.plataforma && (
+                            <span className="font-semibold text-foreground/85">
+                              {j.plataforma}
+                            </span>
+                          )}
+
+                          <span className="text-border">|</span>
+
+                          {!isBacklogTab && j.nota !== null && j.nota !== undefined ? (
+                            <span className="inline-flex items-center gap-1 font-semibold text-amber-400">
+                              <Star className="h-3 w-3 fill-amber-400" />
+                              {formatRating(j.nota)}
+                            </span>
+                          ) : (
+                            <span>—</span>
+                          )}
+
+                          {hasTrophies && (
+                            <>
+                              <span className="text-border">|</span>
+                              <span className="inline-flex items-center gap-1 font-medium text-foreground/85">
+                                <Trophy className="h-3.5 w-3.5 text-primary" />
+                                {j.trofeus_obtidos ?? 0}/{j.trofeus_totais}
+                              </span>
+                            </>
+                          )}
+
+                          <span className="text-border">|</span>
+
+                          {isBacklogTab ? (
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="h-3.5 w-3.5 opacity-70" />
+                              {formatEstimate(j.tempo_zerar)}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="h-3.5 w-3.5 opacity-70" />
+                              {j.horas_jogadas ? `${j.horas_jogadas}h` : "—"}
+                            </span>
+                          )}
+
+                          {!isBacklogTab && (dateToDisplay || fallbackYear) && (
+                            <>
+                              <span className="text-border">|</span>
+                              <span className="inline-flex items-center gap-1">
+                                <CalendarDays className="h-3.5 w-3.5 opacity-70" />
+                                {dateToDisplay || fallbackYear}
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        {/* Linha 3: Barra de progresso estilo YGP */}
+                        {trophyPct !== null && (
+                          <div className="flex items-center gap-3 pt-0.5">
+                            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-2">
+                              <div
+                                className="h-full rounded-full bg-gradient-to-r from-primary to-rose-400 transition-all"
+                                style={{ width: `${trophyPct}%` }}
+                              />
+                            </div>
+                            <span className="w-8 text-right text-[11px] font-semibold tabular-nums text-muted-foreground">
+                              {trophyPct}%
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </EditGameModal>
+                );
+              }
+
               return (
-                <EditGameModal key={j.id} jogo={j} capa={capa}>
+                <EditGameModal key={`${activeTab}-${page}-${viewMode}-${j.id}`} jogo={j} capa={capa}>
                   <div
                     role="button"
                     tabIndex={0}
+                    style={{ animationDelay: `${idx * 35}ms` }}
                     onKeyDown={(e) => {
                       if (e.target !== e.currentTarget) return;
                       if (e.key === "Enter" || e.key === " ") {
@@ -890,7 +1135,7 @@ function Perfil() {
                         (e.currentTarget as HTMLElement).click();
                       }
                     }}
-                    className="group relative flex flex-col overflow-hidden rounded-xl border border-border bg-surface transition-all duration-300 hover:-translate-y-1 hover:border-primary/40 hover:shadow-xl text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    className="animate-card-enter group relative flex flex-col overflow-hidden rounded-xl border border-border bg-surface transition-all duration-300 hover:-translate-y-1 hover:border-primary/50 hover:shadow-[0_10px_28px_-12px_rgba(244,63,94,0.35)] text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
                     <div className="relative aspect-[264/374] w-full overflow-hidden bg-surface-2">
                       <LazyCoverImage
@@ -991,6 +1236,15 @@ function Perfil() {
                           {formatRating(j.nota)}
                         </span>
                       )}
+
+                      {trophyPct !== null && (
+                        <div className="absolute inset-x-0 bottom-0 h-1 bg-black/60">
+                          <div
+                            className="h-full bg-gradient-to-r from-primary to-rose-400"
+                            style={{ width: `${trophyPct}%` }}
+                          />
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex flex-1 flex-col justify-between gap-2 p-3">
@@ -1023,19 +1277,24 @@ function Perfil() {
                           </span>
                         </div>
                       ) : (
-                      <div className="flex items-center justify-between border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
-                        <span className="inline-flex items-center gap-1">
-                          <CalendarDays className="h-3 w-3 opacity-70" />
-                          {dateToDisplay || fallbackYear || "—"}
-                        </span>
-
-                        {j.horas_jogadas ? (
-                          <span className="inline-flex items-center gap-1 font-medium text-foreground/80">
-                            <Clock className="h-3 w-3 opacity-70" />
-                            {j.horas_jogadas}h
+                        <div className="flex items-center justify-between border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
+                          <span className="inline-flex items-center gap-1">
+                            <CalendarDays className="h-3 w-3 opacity-70" />
+                            {dateToDisplay || fallbackYear || "—"}
                           </span>
-                        ) : null}
-                      </div>
+
+                          {hasTrophies ? (
+                            <span className="inline-flex items-center gap-1 font-medium text-rose-300">
+                              <Trophy className="h-3 w-3 text-primary" />
+                              {j.trofeus_obtidos ?? 0}/{j.trofeus_totais}
+                            </span>
+                          ) : j.horas_jogadas ? (
+                            <span className="inline-flex items-center gap-1 font-medium text-foreground/80">
+                              <Clock className="h-3 w-3 opacity-70" />
+                              {j.horas_jogadas}h
+                            </span>
+                          ) : null}
+                        </div>
                       )}
                     </div>
                   </div>

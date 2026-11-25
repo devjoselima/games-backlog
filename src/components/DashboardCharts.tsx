@@ -1,4 +1,3 @@
-import { CheckCircle2, Award } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -16,12 +15,12 @@ function GamesTooltip({ active, payload, label }: any) {
   const total = payload[0]?.value ?? 0;
 
   return (
-    <div className="min-w-[165px] rounded-xl border border-white/15 bg-[#14171F]/95 p-3 shadow-2xl backdrop-blur-md">
+    <div className="min-w-[165px] rounded-xl border border-primary/30 bg-[#0D0D14]/95 p-3 shadow-2xl backdrop-blur-md">
       <div className="mb-2 flex items-center justify-between border-b border-white/10 pb-1.5">
-        <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+        <span className="text-xs font-semibold uppercase tracking-wider text-rose-300">
           Ano {label}
         </span>
-        <span className="h-2 w-2 rounded-full bg-rose-500 shadow-[0_0_8px_#f43f5e]" />
+        <span className="h-2 w-2 rounded-full bg-primary shadow-[0_0_8px_#f43f5e]" />
       </div>
       <div className="flex items-baseline justify-between gap-4">
         <span className="text-xs text-slate-300">Jogos zerados</span>
@@ -94,14 +93,12 @@ export function DashboardCharts({
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {/* Gráfico 1: Jogos Concluídos por Ano */}
-      <section className="relative overflow-hidden rounded-xl border border-border bg-gradient-to-b from-[#201922]/70 via-surface to-surface p-5 shadow-lg">
+      <section className="relative overflow-hidden rounded-xl border border-border bg-gradient-to-b from-[#20131A]/80 via-surface to-surface p-5 shadow-lg">
         <div className="mb-5 flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="rounded-lg bg-primary/15 p-2 text-primary">
-              <CheckCircle2 className="h-4 w-4" />
-            </div>
+          <div className="flex items-start gap-2.5">
+            <span className="mt-0.5 h-4 w-1 shrink-0 rounded-full bg-primary shadow-[0_0_8px_rgba(244,63,94,0.7)]" />
             <div>
-              <h2 className="text-sm font-semibold text-foreground">
+              <h2 className="text-sm font-bold text-foreground">
                 Evolução de jogos concluídos por ano
               </h2>
               <p className="text-xs text-muted-foreground">
@@ -109,7 +106,7 @@ export function DashboardCharts({
               </p>
             </div>
           </div>
-          <span className="shrink-0 rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-rose-300">
+          <span className="shrink-0 rounded-full border border-primary/30 bg-primary/15 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-rose-300">
             {totalGamesAllYears} no total
           </span>
         </div>
@@ -123,8 +120,8 @@ export function DashboardCharts({
                   <stop offset="100%" stopColor="#E11D48" stopOpacity={0.85} />
                 </linearGradient>
                 <linearGradient id="gamesBarDim" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#333947" stopOpacity={0.65} />
-                  <stop offset="100%" stopColor="#232730" stopOpacity={0.45} />
+                  <stop offset="0%" stopColor="#262638" stopOpacity={0.65} />
+                  <stop offset="100%" stopColor="#171722" stopOpacity={0.45} />
                 </linearGradient>
               </defs>
               <CartesianGrid
@@ -188,14 +185,12 @@ export function DashboardCharts({
       </section>
 
       {/* Gráfico 2: Total de Troféus por Ano */}
-      <section className="relative overflow-hidden rounded-xl border border-border bg-gradient-to-b from-[#231F17]/70 via-surface to-surface p-5 shadow-lg">
+      <section className="relative overflow-hidden rounded-xl border border-border bg-gradient-to-b from-[#211C14]/80 via-surface to-surface p-5 shadow-lg">
         <div className="mb-5 flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="rounded-lg bg-amber-500/15 p-2 text-amber-400">
-              <Award className="h-4 w-4" />
-            </div>
+          <div className="flex items-start gap-2.5">
+            <span className="mt-0.5 h-4 w-1 shrink-0 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.7)]" />
             <div>
-              <h2 className="text-sm font-semibold text-foreground">
+              <h2 className="text-sm font-bold text-foreground">
                 Total de troféus por ano
               </h2>
               <p className="text-xs text-muted-foreground">
@@ -227,8 +222,8 @@ export function DashboardCharts({
                     <stop offset="100%" stopColor="#D97706" stopOpacity={0.85} />
                   </linearGradient>
                   <linearGradient id="trophiesBarDim" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#333947" stopOpacity={0.65} />
-                    <stop offset="100%" stopColor="#232730" stopOpacity={0.45} />
+                    <stop offset="0%" stopColor="#262638" stopOpacity={0.65} />
+                    <stop offset="100%" stopColor="#171722" stopOpacity={0.45} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid

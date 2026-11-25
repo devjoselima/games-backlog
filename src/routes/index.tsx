@@ -114,11 +114,14 @@ function Card({
   return (
     <section className={`panel p-5 ${className}`}>
       <div className="mb-4 flex items-center justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-semibold text-foreground">{titulo}</h2>
-          {subtitulo ? (
-            <p className="text-xs text-muted-foreground">{subtitulo}</p>
-          ) : null}
+        <div className="flex items-start gap-2.5">
+          <span className="mt-0.5 h-4 w-1 shrink-0 rounded-full bg-primary shadow-[0_0_8px_rgba(244,63,94,0.7)]" />
+          <div>
+            <h2 className="text-sm font-bold text-foreground">{titulo}</h2>
+            {subtitulo ? (
+              <p className="text-xs text-muted-foreground">{subtitulo}</p>
+            ) : null}
+          </div>
         </div>
         {action}
       </div>
@@ -486,50 +489,53 @@ function Dashboard() {
         ) : null}
 
         {/* Cabeçalho + Filtro de Ano */}
-        <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between border-b border-border pb-5">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-widest text-primary">
-              Visão Geral · {periodLabel}
-            </p>
-            <h1 className="mt-1 font-display text-2xl sm:text-3xl font-bold tracking-tight">
-              Bem-vindo de volta, José
-            </h1>
-          </div>
-
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="flex flex-col gap-1">
-              <label className="text-[11px] font-medium text-muted-foreground">
-                Filtrar por ano
-              </label>
-              <Select value={selectedYear} onValueChange={setSelectedYear}>
-                <SelectTrigger className="w-[150px] bg-surface-2 border-border h-9 text-sm font-medium">
-                  <SelectValue placeholder="Selecione o ano" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="All">Todos os anos</SelectItem>
-                  {availableYears.map((y) => (
-                    <SelectItem key={y} value={String(y)}>
-                      {y}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+        <header className="relative overflow-hidden rounded-2xl border border-border bg-[image:var(--gradient-hero)] p-6 shadow-xl">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-primary">
+                <span className="h-3.5 w-1 rounded-full bg-primary shadow-[0_0_8px_rgba(244,63,94,0.8)]" />
+                <span>Visão Geral · {periodLabel}</span>
+              </div>
+              <h1 className="mt-1.5 font-display text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
+                Bem-vindo de volta, José
+              </h1>
             </div>
 
-            <Link
-              to="/profile"
-              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-surface-2 px-3.5 text-xs font-semibold text-foreground transition-colors hover:border-primary/50 hover:text-primary"
-            >
-              Gerenciar coleção
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="flex flex-col gap-1">
+                <label className="text-[11px] font-medium text-muted-foreground">
+                  Filtrar por ano
+                </label>
+                <Select value={selectedYear} onValueChange={setSelectedYear}>
+                  <SelectTrigger className="w-[150px] bg-surface-2/90 border-border h-9 text-sm font-medium">
+                    <SelectValue placeholder="Selecione o ano" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="All">Todos os anos</SelectItem>
+                    {availableYears.map((y) => (
+                      <SelectItem key={y} value={String(y)}>
+                        {y}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <Link
+                to="/profile"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/15 px-3.5 text-xs font-semibold text-rose-200 transition-all hover:border-primary hover:bg-primary/25 hover:text-white"
+              >
+                Gerenciar coleção
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
           </div>
         </header>
 
         {/* Destaques Principais: Zerados, Platinados e Troféus */}
         <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
           {/* Card 1: Jogos Zerados */}
-          <div className="relative overflow-hidden rounded-xl border border-primary/30 bg-gradient-to-br from-[#281822] via-surface to-surface p-6 shadow-lg">
+          <div className="relative overflow-hidden rounded-xl border border-primary/30 bg-gradient-to-br from-[#24131B] via-surface to-surface p-6 shadow-lg">
             <div className="flex items-start justify-between">
               <div>
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-primary">
@@ -788,21 +794,22 @@ function Dashboard() {
           {/* Jogando Agora */}
           <section className="panel flex flex-col p-5 lg:col-span-5">
             <div className="mb-4 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <span className="relative flex h-2.5 w-2.5">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
-                </span>
+              <div className="flex items-start gap-2.5">
+                <span className="mt-0.5 h-4 w-1 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]" />
                 <div>
-                  <h2 className="text-sm font-semibold text-foreground">
-                    Jogando agora
+                  <h2 className="flex items-center gap-2 text-sm font-bold text-foreground">
+                    <span>Jogando agora</span>
+                    <span className="relative flex h-2 w-2">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                    </span>
                   </h2>
                   <p className="text-xs text-muted-foreground">
                     Títulos atualmente em andamento
                   </p>
                 </div>
               </div>
-              <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-400">
+              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-400">
                 {stats.playingNow.length}
               </span>
             </div>
@@ -820,13 +827,24 @@ function Dashboard() {
               </div>
             ) : stats.playingNow.length ? (
               <div className="flex flex-1 flex-col justify-center gap-3">
-                {stats.playingNow.map((j) => {
+                {stats.playingNow.map((j, idx) => {
                   const capa = getPortrait(j.imagem);
+                  const hasTrophies =
+                    j.trofeus_totais !== null &&
+                    j.trofeus_totais !== undefined &&
+                    j.trofeus_totais > 0;
+                  const trophyPct = hasTrophies
+                    ? Math.min(
+                        100,
+                        Math.round(((j.trofeus_obtidos ?? 0) / (j.trofeus_totais as number)) * 100),
+                      )
+                    : null;
                   return (
                     <EditGameModal key={j.id} jogo={j} capa={capa}>
                       <button
                         type="button"
-                        className="group relative flex w-full items-center gap-4 overflow-hidden rounded-xl border border-emerald-500/25 bg-gradient-to-br from-[#142620] via-surface to-surface p-4 text-left shadow-lg transition-all duration-300 hover:-translate-y-0.5 hover:border-emerald-400/50 hover:shadow-xl cursor-pointer"
+                        style={{ animationDelay: `${idx * 55}ms` }}
+                        className="animate-card-enter group relative flex w-full items-center gap-4 overflow-hidden rounded-xl border border-emerald-500/25 bg-gradient-to-br from-[#0F221C] via-surface to-surface p-4 text-left shadow-lg transition-all duration-300 hover:-translate-y-0.5 hover:border-emerald-400/50 hover:shadow-xl cursor-pointer"
                       >
                         {capa ? (
                           <img
@@ -844,8 +862,12 @@ function Dashboard() {
                         <div className="relative z-10 flex min-w-0 flex-1 flex-col justify-between gap-2.5">
                           <div>
                             <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-400">
+                                <Gamepad2 className="h-3 w-3" />
+                                Jogando
+                              </span>
                               {j.plataforma ? (
-                                <span className="rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                                <span className="rounded-md border border-border bg-surface-2 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-foreground/90">
                                   {j.plataforma}
                                 </span>
                               ) : null}
@@ -862,11 +884,33 @@ function Dashboard() {
                             </p>
                           </div>
 
-                          <div className="flex items-center gap-3 border-t border-white/10 pt-2.5 text-xs">
-                            <span className="inline-flex items-center gap-1.5 font-medium text-emerald-400">
-                              <Clock className="h-3.5 w-3.5" />
-                              {j.horas_jogadas ? `${j.horas_jogadas}h jogadas` : "Recém iniciado"}
-                            </span>
+                          <div className="space-y-2 border-t border-white/10 pt-2.5 text-xs">
+                            <div className="flex flex-wrap items-center gap-3 text-muted-foreground">
+                              <span className="inline-flex items-center gap-1.5 font-medium text-emerald-400">
+                                <Clock className="h-3.5 w-3.5" />
+                                {j.horas_jogadas ? `${j.horas_jogadas}h` : "Recém iniciado"}
+                              </span>
+                              {hasTrophies && (
+                                <span className="inline-flex items-center gap-1 font-medium text-foreground/90">
+                                  <Trophy className="h-3.5 w-3.5 text-amber-400" />
+                                  {j.trofeus_obtidos ?? 0}/{j.trofeus_totais}
+                                </span>
+                              )}
+                            </div>
+
+                            {trophyPct !== null && (
+                              <div className="flex items-center gap-2">
+                                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-2">
+                                  <div
+                                    className="h-full rounded-full bg-gradient-to-r from-primary to-rose-400 transition-all"
+                                    style={{ width: `${trophyPct}%` }}
+                                  />
+                                </div>
+                                <span className="text-[10px] font-semibold tabular-nums text-muted-foreground">
+                                  {trophyPct}%
+                                </span>
+                              </div>
+                            )}
                           </div>
                         </div>
                       </button>
@@ -908,12 +952,13 @@ function Dashboard() {
               </p>
             ) : (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-                {stats.recentItems.map((j) => {
+                {stats.recentItems.map((j, idx) => {
                   const capa = getPortrait(j.imagem);
                   return (
                     <article
-                      key={j.id}
-                      className="group overflow-hidden rounded-lg border border-border bg-surface-2/40 transition-transform hover:-translate-y-0.5"
+                      key={`${selectedYear}-${j.id}`}
+                      style={{ animationDelay: `${idx * 45}ms` }}
+                      className="animate-card-enter group overflow-hidden rounded-lg border border-border bg-surface-2/40 transition-transform hover:-translate-y-0.5"
                     >
                       <div className="relative aspect-[264/374] w-full overflow-hidden bg-surface-2">
                         <LazyCoverImage src={capa} alt={`Capa de ${j.nome}`} fallbackText={j.nome} />
