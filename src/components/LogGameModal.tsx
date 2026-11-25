@@ -32,7 +32,22 @@ const vazio = {
   horas_jogadas: "",
 };
 
-export function LogGameModal({ children }: { children: React.ReactNode }) {
+export type InitialLogGame = {
+  nome: string;
+  imagem?: string | null;
+  genero?: string | null;
+  status?: string;
+};
+
+export function LogGameModal({
+  children,
+  initialGame,
+  stayOnPage = false,
+}: {
+  children: React.ReactNode;
+  initialGame?: InitialLogGame;
+  stayOnPage?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(vazio);
   const [suggestionsOpen, setSugestoesAbertas] = useState(false);
@@ -45,6 +60,20 @@ export function LogGameModal({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: games = [] } = useQuery(gamesQuery);
+
+  useEffect(() => {
+    if (open && initialGame) {
+      setForm({
+        ...vazio,
+        nome: initialGame.nome,
+        genero: initialGame.genero || "",
+        status: initialGame.status || "Quero jogar",
+      });
+      setCapaSelecionada(initialGame.imagem ?? null);
+      setBusca("");
+      setSugestoesAbertas(false);
+    }
+  }, [open, initialGame]);
 
   const duplicatedGame = form.nome
     ? games.find(g => g.nome.toLowerCase() === form.nome.toLowerCase().trim())
@@ -149,7 +178,9 @@ export function LogGameModal({ children }: { children: React.ReactNode }) {
       setCapaSelecionada(null);
       setFilaOpcao("none");
       setOpen(false);
-      navigate({ to: "/profile" });
+      if (!stayOnPage) {
+        navigate({ to: "/profile" });
+      }
     },
     onError: (e: Error) => toast.error(e.message),
   });
