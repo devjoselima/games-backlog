@@ -38,6 +38,7 @@ import {
 import { toast } from "sonner";
 import { EditGameModal } from "@/components/EditGameModal";
 import { BacklogQueueDrawer, useBacklogQueueActions } from "@/components/BacklogQueueDrawer";
+import { PlatformLogoBadge, PlatformPlatinumBadge } from "@/components/PlatformBadges";
 import { Skeleton, LazyCoverImage } from "@/components/ui/skeleton";
 import {
   Select,
@@ -114,7 +115,7 @@ function Perfil() {
       .filter((g) => {
         if (backfilledIdsRef.current.has(g.id)) return false;
         const needTime =
-          needsFullHltbRefresh || (g.tempo_zerar === null && g.tempo_platinar === null);
+          needsFullHltbRefresh || g.tempo_zerar === null || g.tempo_platinar === null;
         const canHaveAch =
           (g.status === "Jogando" || g.status === "Zerado" || g.status === "Platinado") &&
           (g.plataforma === "PSN" || g.plataforma === "Steam");
@@ -124,7 +125,7 @@ function Perfil() {
       })
       .map((g) => {
         const needTime =
-          needsFullHltbRefresh || (g.tempo_zerar === null && g.tempo_platinar === null);
+          needsFullHltbRefresh || g.tempo_zerar === null || g.tempo_platinar === null;
         const canHaveAch =
           (g.status === "Jogando" || g.status === "Zerado" || g.status === "Platinado") &&
           (g.plataforma === "PSN" || g.plataforma === "Steam");
@@ -573,18 +574,7 @@ function Perfil() {
                 {userPlatforms.length > 0 && (
                   <div className="flex flex-wrap items-center justify-center gap-1.5 sm:justify-start">
                     {userPlatforms.map((plat) => (
-                      <span
-                        key={plat}
-                        className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                          plat === "PSN"
-                            ? "border-blue-500/40 bg-blue-600/20 text-blue-300"
-                            : plat === "Steam"
-                              ? "border-sky-400/30 bg-[#171a21]/80 text-[#66c0f4]"
-                              : "border-white/10 bg-white/5 text-muted-foreground"
-                        }`}
-                      >
-                        {plat}
-                      </span>
+                      <PlatformLogoBadge key={plat} plataforma={plat} size="sm" />
                     ))}
                   </div>
                 )}
@@ -1052,9 +1042,14 @@ function Perfil() {
                         {/* Linha 2: Metadados separados por divisores verticais estilo YGP */}
                         <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                           {j.plataforma && (
-                            <span className="font-semibold text-foreground/85">
-                              {j.plataforma}
-                            </span>
+                            <PlatformLogoBadge plataforma={j.plataforma} size="sm" />
+                          )}
+
+                          {j.status === "Platinado" && (
+                            <PlatformPlatinumBadge
+                              plataforma={j.plataforma}
+                              className="-my-1.5 scale-75"
+                            />
                           )}
 
                           <span className="text-border">|</span>
@@ -1136,7 +1131,11 @@ function Perfil() {
                         (e.currentTarget as HTMLElement).click();
                       }
                     }}
-                    className="animate-card-enter group relative flex flex-col overflow-hidden rounded-xl border border-border bg-surface transition-all duration-300 hover:-translate-y-1 hover:border-primary/50 hover:shadow-[0_10px_28px_-12px_rgba(244,63,94,0.35)] text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    className={`animate-card-enter group relative flex flex-col overflow-hidden rounded-xl border bg-surface transition-all duration-300 hover:-translate-y-1 text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                      j.status === "Platinado"
+                        ? "border-amber-400/75 shadow-[0_0_18px_-6px_rgba(251,191,36,0.3)] hover:border-amber-300 hover:shadow-[0_10px_28px_-10px_rgba(251,191,36,0.45)]"
+                        : "border-border hover:border-primary/50 hover:shadow-[0_10px_28px_-12px_rgba(244,63,94,0.35)]"
+                    }`}
                   >
                     <div className="relative aspect-[264/374] w-full overflow-hidden bg-surface-2">
                       <LazyCoverImage
@@ -1148,24 +1147,18 @@ function Perfil() {
 
                       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/75 to-transparent" />
 
+                      {/* Topo Esquerdo: Logo da Plataforma (PSN / Steam) igual à referência */}
                       {j.plataforma && (
-                        <span className="absolute right-2 top-2 rounded-md border border-white/10 bg-black/80 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white backdrop-blur-sm">
-                          {j.plataforma}
-                        </span>
+                        <PlatformLogoBadge
+                          plataforma={j.plataforma}
+                          className="absolute left-2 top-2 z-10"
+                        />
                       )}
 
-                      {j.status === "Platinado" && (
-                        <span
-                          className="absolute left-2 top-2 flex items-center gap-1 rounded-full border border-platinum/40 bg-background/90 px-2 py-0.5 text-[10px] font-bold text-platinum backdrop-blur-sm shadow-sm"
-                          title="Platinado"
-                        >
-                          <Trophy className="h-3 w-3" />
-                        </span>
-                      )}
-
+                      {/* Topo Direito: Posição na Fila (no Backlog) ou Nota (nas outras abas quando Platinado) */}
                       {queueRank !== null && (
                         <span
-                          className="absolute left-2 top-2 flex items-center gap-1 rounded-md border border-amber-400/50 bg-black/85 px-1.5 py-0.5 text-[10px] font-bold text-amber-400 backdrop-blur-sm"
+                          className="absolute right-2 top-2 z-10 flex items-center gap-1 rounded-md border border-amber-400/50 bg-black/85 px-1.5 py-0.5 text-[10px] font-bold text-amber-400 backdrop-blur-sm"
                           title={`Posição ${queueRank} na sua fila`}
                         >
                           <ListOrdered className="h-3 w-3" />#{queueRank}
@@ -1173,9 +1166,17 @@ function Perfil() {
                       )}
 
                       {j.status === "Pausado" && (
-                        <span className={`absolute left-2 ${queueRank !== null ? "top-8" : "top-2"} rounded-md bg-black/80 px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground backdrop-blur-sm`}>
+                        <span className={`absolute left-2 ${j.plataforma ? "top-10" : "top-2"} z-10 rounded-md bg-black/80 px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground backdrop-blur-sm`}>
                           Pausado
                         </span>
+                      )}
+
+                      {/* Canto Inferior Direito: Troféu de Platina (PSN) ou Medalhão 100% (Steam) igual à referência */}
+                      {j.status === "Platinado" && (
+                        <PlatformPlatinumBadge
+                          plataforma={j.plataforma}
+                          className="absolute bottom-2 right-2 z-10"
+                        />
                       )}
 
                       {activeTab === "Jogando" && (
@@ -1232,7 +1233,11 @@ function Perfil() {
                       )}
 
                       {!isBacklogTab && j.nota !== null && j.nota !== undefined && (
-                        <span className="absolute bottom-2 right-2 flex items-center gap-1 rounded-md bg-black/80 px-1.5 py-0.5 text-[11px] font-bold text-amber-400 backdrop-blur-sm">
+                        <span
+                          className={`absolute ${
+                            j.status === "Platinado" ? "right-2 top-2" : "bottom-2 right-2"
+                          } z-10 flex items-center gap-1 rounded-md bg-black/80 px-1.5 py-0.5 text-[11px] font-bold text-amber-400 backdrop-blur-sm`}
+                        >
                           <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
                           {formatRating(j.nota)}
                         </span>

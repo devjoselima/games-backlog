@@ -12,13 +12,13 @@ import {
   Plus,
   Search,
   Sparkles,
-  Trophy,
   X,
 } from "lucide-react";
 
 import { AppHeader } from "@/components/AppHeader";
 import { EditGameModal } from "@/components/EditGameModal";
 import { LogGameModal } from "@/components/LogGameModal";
+import { PlatformLogoBadge, PlatformPlatinumBadge } from "@/components/PlatformBadges";
 import { LazyCoverImage, Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
@@ -340,7 +340,7 @@ function SearchGamesPage() {
               if (ownedGame) {
                 const statusBorderClass =
                   ownedGame.status === "Platinado"
-                    ? "border-sky-400/70 ring-1 ring-sky-400/25 hover:border-sky-300"
+                    ? "border-amber-400/80 ring-1 ring-amber-400/30 hover:border-amber-300"
                     : ownedGame.status === "Zerado"
                       ? "border-primary/70 ring-1 ring-primary/25 hover:border-primary"
                       : ownedGame.status === "Jogando"
@@ -377,23 +377,18 @@ function SearchGamesPage() {
                         <div className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/70 to-transparent" />
                         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/75 to-transparent" />
 
+                        {/* Topo Esquerdo: Logo da Plataforma (PSN / Steam) */}
                         {ownedGame.plataforma && (
-                          <span className="absolute right-2 top-2 rounded-md border border-white/15 bg-black/85 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white shadow-md backdrop-blur-sm">
-                            {ownedGame.plataforma}
-                          </span>
+                          <PlatformLogoBadge
+                            plataforma={ownedGame.plataforma}
+                            className="absolute left-2 top-2 z-10"
+                          />
                         )}
 
-                        {ownedGame.status === "Platinado" ? (
+                        {/* Topo Direito: Badge de Status em Alto Destaque (exceto Platinado, que já exibe o troféu da plataforma) */}
+                        {ownedGame.status === "Platinado" ? null : ownedGame.status === "Zerado" ? (
                           <span
-                            className="absolute left-2 top-2 flex items-center gap-1.5 rounded-md border border-sky-200/70 bg-sky-400 px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide text-black shadow-[0_2px_14px_rgba(56,189,248,0.65)]"
-                            title="Platinado na sua coleção"
-                          >
-                            <Trophy className="h-3.5 w-3.5 stroke-[2.5]" />
-                            Platinado
-                          </span>
-                        ) : ownedGame.status === "Zerado" ? (
-                          <span
-                            className="absolute left-2 top-2 flex items-center gap-1.5 rounded-md border border-rose-300/60 bg-primary px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white shadow-[0_2px_14px_rgba(244,63,94,0.65)]"
+                            className="absolute right-2 top-2 z-10 flex items-center gap-1.5 rounded-md border border-rose-300/60 bg-primary px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white shadow-[0_2px_14px_rgba(244,63,94,0.65)]"
                             title="Zerado na sua coleção"
                           >
                             <Flag className="h-3.5 w-3.5 stroke-[2.5]" />
@@ -401,7 +396,7 @@ function SearchGamesPage() {
                           </span>
                         ) : ownedGame.status === "Jogando" ? (
                           <span
-                            className="absolute left-2 top-2 flex items-center gap-1.5 rounded-md border border-emerald-200/70 bg-emerald-400 px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide text-black shadow-[0_2px_14px_rgba(52,211,153,0.65)]"
+                            className="absolute right-2 top-2 z-10 flex items-center gap-1.5 rounded-md border border-emerald-200/70 bg-emerald-400 px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide text-black shadow-[0_2px_14px_rgba(52,211,153,0.65)]"
                             title="Jogando agora"
                           >
                             <Gamepad2 className="h-3.5 w-3.5 stroke-[2.5]" />
@@ -409,12 +404,20 @@ function SearchGamesPage() {
                           </span>
                         ) : (
                           <span
-                            className="absolute left-2 top-2 flex items-center gap-1.5 rounded-md border border-amber-200/70 bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide text-black shadow-[0_2px_14px_rgba(251,191,36,0.65)]"
+                            className="absolute right-2 top-2 z-10 flex items-center gap-1.5 rounded-md border border-amber-200/70 bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide text-black shadow-[0_2px_14px_rgba(251,191,36,0.65)]"
                             title="No seu Backlog"
                           >
                             <Hourglass className="h-3.5 w-3.5 stroke-[2.5]" />
                             Backlog
                           </span>
+                        )}
+
+                        {/* Canto Inferior Direito: Troféu de Platina (PSN) ou Medalhão 100% (Steam) */}
+                        {ownedGame.status === "Platinado" && (
+                          <PlatformPlatinumBadge
+                            plataforma={ownedGame.plataforma}
+                            className="absolute bottom-2 right-2 z-10"
+                          />
                         )}
                       </div>
 

@@ -16,6 +16,7 @@ import {
 import { AppHeader } from "@/components/AppHeader";
 import { EditGameModal } from "@/components/EditGameModal";
 import { BacklogQueueDrawer } from "@/components/BacklogQueueDrawer";
+import { PlatformLogoBadge, PlatformPlatinumBadge } from "@/components/PlatformBadges";
 import { Skeleton, LazyCoverImage } from "@/components/ui/skeleton";
 import {
   Select,
@@ -867,9 +868,7 @@ function Dashboard() {
                                 Jogando
                               </span>
                               {j.plataforma ? (
-                                <span className="rounded-md border border-border bg-surface-2 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-foreground/90">
-                                  {j.plataforma}
-                                </span>
+                                <PlatformLogoBadge plataforma={j.plataforma} size="sm" />
                               ) : null}
                               <span className="truncate text-[11px] text-muted-foreground">
                                 {translateGenres(j.genero)}
@@ -958,14 +957,26 @@ function Dashboard() {
                     <article
                       key={`${selectedYear}-${j.id}`}
                       style={{ animationDelay: `${idx * 45}ms` }}
-                      className="animate-card-enter group overflow-hidden rounded-lg border border-border bg-surface-2/40 transition-transform hover:-translate-y-0.5"
+                      className={`animate-card-enter group overflow-hidden rounded-lg border bg-surface-2/40 transition-transform hover:-translate-y-0.5 ${
+                        j.status === "Platinado"
+                          ? "border-amber-400/70"
+                          : "border-border"
+                      }`}
                     >
                       <div className="relative aspect-[264/374] w-full overflow-hidden bg-surface-2">
                         <LazyCoverImage src={capa} alt={`Capa de ${j.nome}`} fallbackText={j.nome} />
+                        {j.plataforma && (
+                          <PlatformLogoBadge
+                            plataforma={j.plataforma}
+                            size="sm"
+                            className="absolute left-1.5 top-1.5 z-10"
+                          />
+                        )}
                         {j.status === "Platinado" ? (
-                          <span className="absolute right-1.5 top-1.5 rounded-full bg-background/85 p-1">
-                            <Trophy className="h-3 w-3 text-platinum" />
-                          </span>
+                          <PlatformPlatinumBadge
+                            plataforma={j.plataforma}
+                            className="absolute bottom-1 right-1 z-10 scale-90"
+                          />
                         ) : null}
                       </div>
                       <div className="space-y-0.5 p-2">
