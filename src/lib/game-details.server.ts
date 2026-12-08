@@ -53,10 +53,7 @@ function formatTimeRow(row: IgdbTimeToBeatRow): GameModalDetails["timeToBeat"] {
   // - hastily = Main Story (campanha principal / zerar)
   // - normally = Main + Sides
   // - completely = Completionist (100% / platinar)
-  const mainSec =
-    row.normally && row.completely && row.normally > row.completely && row.hastily
-      ? row.hastily
-      : (row.normally ?? row.hastily);
+  const mainSec = row.hastily ?? row.normally;
   const compSec = row.completely;
 
   const mainHours = secondsToHours(mainSec);
@@ -67,10 +64,6 @@ function formatTimeRow(row: IgdbTimeToBeatRow): GameModalDetails["timeToBeat"] {
     completionistHours !== null &&
     completionistHours < mainHours
   ) {
-    const hastilyHours = secondsToHours(row.hastily);
-    if (hastilyHours !== null && hastilyHours <= completionistHours) {
-      return { mainHours: hastilyHours, completionistHours };
-    }
     completionistHours = mainHours;
   }
 
@@ -203,7 +196,27 @@ type HltbGameRow = {
   comp_main?: number;
   comp_plus?: number;
   comp_100?: number;
+  comp_all_count?: number;
 };
+
+function scoreHltbRow(row: HltbGameRow, nome: string, baseName: string): number {
+  let bestScore = Math.max(
+    scoreGameNameMatch(row.game_name, nome),
+    scoreGameNameMatch(row.game_name, baseName),
+  );
+  if (row.game_alias) {
+    for (const alias of row.game_alias.split(",")) {
+      const trimmed = alias.trim();
+      if (!trimmed) continue;
+      const aliasScore = Math.max(
+        scoreGameNameMatch(trimmed, nome),
+        scoreGameNameMatch(trimmed, baseName),
+      );
+      if (aliasScore > bestScore) bestScore = aliasScore;
+    }
+  }
+  return bestScore;
+}
 
 async function fetchTimeToBeatFromHltb(
   nome: string,
@@ -277,42 +290,24 @@ async function fetchTimeToBeatFromHltb(
       const rows = json.data ?? [];
       if (rows.length === 0) continue;
 
-      const sorted = [...rows].sort((a, b) => {
-        const aExact =
-          normalizeGameName(a.game_name) === normalizeGameName(nome) ||
-          normalizeGameName(a.game_name) === normalizeGameName(baseName)
-            ? 1
-            : 0;
-        const bExact =
-          normalizeGameName(b.game_name) === normalizeGameName(nome) ||
-          normalizeGameName(b.game_name) === normalizeGameName(baseName)
-            ? 1
-            : 0;
-        if (aExact !== bExact) return bExact - aExact;
-        const aMatch =
-          matchesGameName(a.game_name, nome) ||
-          (a.game_alias ? matchesGameName(a.game_alias, nome) : false)
-            ? 1
-            : 0;
-        const bMatch =
-          matchesGameName(b.game_name, nome) ||
-          (b.game_alias ? matchesGameName(b.game_alias, nome) : false)
-            ? 1
-            : 0;
-        return bMatch - aMatch;
-      });
+      const scored = rows
+        .map((r) => ({ row: r, score: scoreHltbRow(r, nome, baseName) }))
+        .filter(
+          (item) =>
+            item.score > 0 &&
+            ((item.row.comp_main && item.row.comp_main > 0) ||
+              (item.row.comp_100 && item.row.comp_100 > 0)),
+        )
+        .sort((a, b) => {
+          if (b.score !== a.score) return b.score - a.score;
+          return (b.row.comp_all_count ?? 0) - (a.row.comp_all_count ?? 0);
+        });
 
-      const best = sorted.find(
-        (r) =>
-          (matchesGameName(r.game_name, nome) ||
-            matchesGameName(r.game_name, baseName) ||
-            (r.game_alias && matchesGameName(r.game_alias, nome))) &&
-          ((r.comp_main && r.comp_main > 0) || (r.comp_100 && r.comp_100 > 0)),
-      );
+      const best = scored[0]?.row;
 
       if (best) {
         const mainHours = secondsToHours(best.comp_main || best.comp_plus);
-        const completionistHours = secondsToHours(best.comp_100 || best.comp_plus);
+        const completionistHours = secondsToHours(best.comp_100);
         if (mainHours !== null || completionistHours !== null) {
           return { mainHours, completionistHours };
         }

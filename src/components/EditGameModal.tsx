@@ -91,7 +91,7 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
 
     if (!needTime && !needAch) return;
 
-    if (needTime && details.tempo_zerar === null && details.tempo_platinar === null) {
+    if (needTime) {
       setLoadingTime(true);
     }
     if (needAch) {
@@ -167,20 +167,20 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
       trofeus_psn: jogo.trofeus_psn ?? null,
     });
 
-    const needTime = jogo.tempo_zerar === null && jogo.tempo_platinar === null;
     const canShowTrophies =
       (initialForm.status === "Jogando" ||
         initialForm.status === "Zerado" ||
         initialForm.status === "Platinado") &&
       (initialForm.plataforma === "PSN" || initialForm.plataforma === "Steam");
 
-    if (needTime || canShowTrophies) {
-      void fetchAndPersistDetails({
-        plataformaAtual: initialForm.plataforma,
-        statusAtual: initialForm.status,
-        forceTrophies: canShowTrophies,
-      });
-    }
+    // Sempre atualiza silenciosamente em background os tempos do HowLongToBeat (e troféus quando aplicável)
+    // para manter jogos recém-lançados ou atualizados sempre sincronizados sem travar a UI
+    void fetchAndPersistDetails({
+      plataformaAtual: initialForm.plataforma,
+      statusAtual: initialForm.status,
+      forceTime: true,
+      forceTrophies: canShowTrophies,
+    });
   }, [open, jogo]);
 
   const set = (k: keyof typeof form) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
@@ -295,7 +295,7 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
               </DialogHeader>
 
               {/* Cards de Tempo (Zerar / Platinar) logo abaixo do título */}
-              <div className="grid grid-cols-2 gap-2">
+              <div className="relative grid grid-cols-2 gap-2">
                 <div className="flex items-center gap-2.5 rounded-lg border border-border/80 bg-surface-2/70 px-2.5 py-2">
                   <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-ember/15 text-ember">
                     <Clock className="h-3.5 w-3.5" />
@@ -304,7 +304,7 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
                     <p className="text-[11px] font-medium text-muted-foreground leading-none">
                       Zerar
                     </p>
-                    {loadingTime ? (
+                    {loadingTime && details.tempo_zerar === null ? (
                       <Skeleton className="mt-1 h-4 w-12" />
                     ) : (
                       <p className="mt-1 text-sm font-semibold text-foreground leading-none">
@@ -316,24 +316,35 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2.5 rounded-lg border border-border/80 bg-surface-2/70 px-2.5 py-2">
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-platinum/15 text-platinum">
-                    <Trophy className="h-3.5 w-3.5" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-medium text-muted-foreground leading-none">
-                      Platinar
-                    </p>
-                    {loadingTime ? (
-                      <Skeleton className="mt-1 h-4 w-12" />
-                    ) : (
-                      <p className="mt-1 text-sm font-semibold text-foreground leading-none">
-                        {details.tempo_platinar !== null
-                          ? `~${String(details.tempo_platinar).replace(".", ",")}h`
-                          : "—"}
+                <div className="flex items-center justify-between gap-1 rounded-lg border border-border/80 bg-surface-2/70 px-2.5 py-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-platinum/15 text-platinum">
+                      <Trophy className="h-3.5 w-3.5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-medium text-muted-foreground leading-none">
+                        Platinar
                       </p>
-                    )}
+                      {loadingTime && details.tempo_platinar === null ? (
+                        <Skeleton className="mt-1 h-4 w-12" />
+                      ) : (
+                        <p className="mt-1 text-sm font-semibold text-foreground leading-none">
+                          {details.tempo_platinar !== null
+                            ? `~${String(details.tempo_platinar).replace(".", ",")}h`
+                            : "—"}
+                        </p>
+                      )}
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => void fetchAndPersistDetails({ forceTime: true })}
+                    disabled={loadingTime}
+                    className="rounded p-1 text-muted-foreground transition-colors hover:bg-surface hover:text-foreground disabled:opacity-50 cursor-pointer shrink-0"
+                    title="Atualizar tempos do HowLongToBeat"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${loadingTime ? "animate-spin text-ember" : ""}`} />
+                  </button>
                 </div>
               </div>
 
@@ -423,7 +434,7 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
                     onClick={() =>
                       void fetchAndPersistDetails({
                         forceTrophies: true,
-                        forceTime: details.tempo_zerar === null && details.tempo_platinar === null,
+                        forceTime: true,
                       })
                     }
                     disabled={loadingTrophies}
