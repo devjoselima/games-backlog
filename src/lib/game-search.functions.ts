@@ -7,6 +7,9 @@ export type GameSuggestion = {
   nome: string;
   imagem: string | null;
   genero: string | null;
+  dataLancamentoIso?: string | null;
+  isDlc?: boolean;
+  parentGameName?: string | null;
 };
 
 export type CatalogGame = {
@@ -15,6 +18,7 @@ export type CatalogGame = {
   imagem: string | null;
   genero: string | null;
   anoLancamento: number | null;
+  dataLancamentoIso: string | null;
   notaIgdb: number | null;
 };
 
@@ -29,9 +33,10 @@ type IgdbCatalogRow = {
   total_rating?: number;
   total_rating_count?: number;
   game_type?: number;
-  parent_game?: number;
+  parent_game?: { id: number; name?: string } | number;
   version_parent?: number;
   alternative_names?: { id: number; name: string }[];
+  release_dates?: { id: number; date?: number; date_format?: number }[];
 };
 
 const COMMON_ALIASES: Record<string, string> = {
@@ -203,10 +208,30 @@ function scoreCandidate(row: IgdbCatalogRow, rawQuery: string, expandedQuery: st
   return score;
 }
 
+function extractExactReleaseIso(row: IgdbCatalogRow): string | null {
+  if (Array.isArray(row.release_dates) && row.release_dates.length > 0) {
+    const exactDates = row.release_dates
+      .filter((rd) => rd.date_format === 0 && typeof rd.date === "number" && rd.date > 0)
+      .map((rd) => rd.date as number);
+    if (exactDates.length === 0) return null;
+    const chosen =
+      row.first_release_date && exactDates.includes(row.first_release_date)
+        ? row.first_release_date
+        : Math.min(...exactDates);
+    return new Date(chosen * 1000).toISOString().slice(0, 10);
+  }
+  if (row.first_release_date && row.first_release_date > 0) {
+    const iso = new Date(row.first_release_date * 1000).toISOString().slice(0, 10);
+    if (!iso.endsWith("-12-31")) return iso;
+  }
+  return null;
+}
+
 async function executeHybridIgdbSearch(
   rawTerm: string,
   page = 1,
   pageSize = 20,
+  includeDlcs = false,
 ): Promise<IgdbCatalogRow[]> {
   const cleanRaw = rawTerm.replace(/"/g, "").trim();
   const lowerKey = cleanRaw.toLowerCase();
@@ -216,8 +241,9 @@ async function executeHybridIgdbSearch(
   // Busca um pequeno buffer extra para compensar itens filtrados por game_type
   const fetchLimit = pageSize + 8;
 
-  const fields =
-    "fields name, cover.image_id, genres.name, first_release_date, total_rating, total_rating_count, game_type;";
+  const fields = includeDlcs
+    ? "fields name, cover.image_id, genres.name, first_release_date, total_rating, total_rating_count, game_type, parent_game.name, release_dates.date, release_dates.date_format;"
+    : "fields name, cover.image_id, genres.name, first_release_date, total_rating, total_rating_count, game_type, release_dates.date, release_dates.date_format;";
 
   // Remove modificadores que não ficam no campo `name` da IGDB (ex: "remake", "remaster", "hd")
   // para evitar o join lento (1000ms+) na tabela `alternative_names` e usar apenas o índice primário `name` (~200ms)
@@ -257,9 +283,11 @@ async function executeHybridIgdbSearch(
     }
   }
 
-  // Filtra categorias de ruído (1=DLC, 3=Bundle, 5=Mod, 6=Episode, 7=Season, 11=Port, 12=Fork, 13=Pack, 14=Update)
+  // Filtra categorias de ruído (1=DLC exceto quando includeDlcs, 3=Bundle, 5=Mod, 6=Episode, 7=Season, 11=Port, 12=Fork, 13=Pack, 14=Update)
   // e remove Expanded Games (10) quando já existe o jogo base com o mesmo nome
-  const excludedTypes = new Set([1, 3, 5, 6, 7, 11, 12, 13, 14]);
+  const excludedTypes = includeDlcs
+    ? new Set([3, 5, 6, 7, 11, 12, 13, 14])
+    : new Set([1, 3, 5, 6, 7, 11, 12, 13, 14]);
   const mainNameSet = new Set<string>();
   for (const item of byId.values()) {
     if (item.game_type === undefined || item.game_type === 0 || item.game_type === 8 || item.game_type === 9) {
@@ -300,23 +328,41 @@ function clampCatalogPage(rawPage: unknown): number {
 
 export const searchGames = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .validator((input: { termo: string; page?: number }) => ({
+  .validator((input: { termo: string; page?: number; includeDlcs?: boolean }) => ({
     termo: String(input?.termo ?? "").slice(0, 80),
     page: clampCatalogPage(input?.page),
+    includeDlcs: Boolean(input?.includeDlcs),
   }))
   .handler(async ({ data }): Promise<GameSuggestion[]> => {
     const termo = data.termo.trim();
     if (termo.length < 2) return [];
 
     try {
-      const ranked = await executeHybridIgdbSearch(termo, data.page, 15);
-      return ranked.map((j) => ({
-        id: String(j.id),
-        nome: j.name,
-        imagem: j.cover?.image_id ? imagemIgdb(j.cover.image_id, "cover_big") : null,
-        genero:
-          j.genres && j.genres.length > 0 ? j.genres.map((g) => g.name).join(", ") : null,
-      }));
+      const ranked = await executeHybridIgdbSearch(
+        termo,
+        data.page,
+        15,
+        data.includeDlcs,
+      );
+      return ranked.map((j) => {
+        const isDlc = j.game_type === 1 || j.game_type === 2 || j.game_type === 4;
+        const parentGameName =
+          typeof j.parent_game === "object" && j.parent_game?.name
+            ? j.parent_game.name
+            : null;
+        return {
+          id: String(j.id),
+          nome: j.name,
+          imagem: j.cover?.image_id ? imagemIgdb(j.cover.image_id, "cover_big") : null,
+          genero:
+            j.genres && j.genres.length > 0
+              ? j.genres.map((g) => g.name).join(", ")
+              : null,
+          dataLancamentoIso: extractExactReleaseIso(j),
+          isDlc,
+          parentGameName,
+        };
+      });
     } catch {
       return [];
     }
@@ -373,7 +419,7 @@ export const searchCatalogGames = createServerFn({ method: "GET" })
           sortClause = "sort name asc;";
         }
 
-        const body = `fields name, cover.image_id, genres.name, first_release_date, total_rating, total_rating_count; ${whereClause}; ${sortClause} limit ${limit}; offset ${offset};`;
+        const body = `fields name, cover.image_id, genres.name, first_release_date, total_rating, total_rating_count, release_dates.date, release_dates.date_format; ${whereClause}; ${sortClause} limit ${limit}; offset ${offset};`;
         const resultados = await igdbQuery<IgdbCatalogRow>("games", body, 60 * 60 * 1000);
         rows = resultados ?? [];
       }
@@ -387,6 +433,7 @@ export const searchCatalogGames = createServerFn({ method: "GET" })
         anoLancamento: j.first_release_date
           ? new Date(j.first_release_date * 1000).getUTCFullYear()
           : null,
+        dataLancamentoIso: extractExactReleaseIso(j),
         notaIgdb:
           j.total_rating !== undefined && j.total_rating !== null
             ? Math.round(j.total_rating) / 10

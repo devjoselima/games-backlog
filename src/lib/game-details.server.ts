@@ -14,7 +14,16 @@ export type PsnTrophyBreakdown = {
   bronze: { earned: number; total: number };
 };
 
+export type GameReleaseInfo = {
+  igdbId: number | null;
+  releaseDateIso: string | null;
+  releaseLabel: string | null;
+  isUnreleased: boolean;
+  isDlc: boolean;
+};
+
 export type GameModalDetails = {
+  release?: GameReleaseInfo | null;
   timeToBeat: {
     mainHours: number | null;
     completionistHours: number | null;
@@ -321,6 +330,172 @@ async function fetchTimeToBeatFromHltb(
   return null;
 }
 
+type IgdbReleaseLookupRow = {
+  id: number;
+  game_type?: number;
+  first_release_date?: number;
+  release_dates?: {
+    id: number;
+    date?: number;
+    date_format?: number;
+    human?: string;
+    y?: number;
+    m?: number;
+  }[];
+};
+
+const PT_MONTHS = [
+  "Janeiro",
+  "Fevereiro",
+  "Março",
+  "Abril",
+  "Maio",
+  "Junho",
+  "Julho",
+  "Agosto",
+  "Setembro",
+  "Outubro",
+  "Novembro",
+  "Dezembro",
+];
+
+function formatIsoPtBr(iso: string): string {
+  const [y, m, d] = iso.split("-");
+  if (!y || !m || !d) return iso;
+  return `${d}/${m}/${y}`;
+}
+
+function formatReleaseDateLabel(
+  rd: NonNullable<IgdbReleaseLookupRow["release_dates"]>[number],
+): string | null {
+  if (rd.date_format === 0 && typeof rd.date === "number" && rd.date > 0) {
+    return formatIsoPtBr(new Date(rd.date * 1000).toISOString().slice(0, 10));
+  }
+  if (rd.date_format === 1 && rd.y && rd.m && rd.m >= 1 && rd.m <= 12) {
+    return `${PT_MONTHS[rd.m - 1]} de ${rd.y}`;
+  }
+  if (rd.date_format === 2 && rd.y) {
+    return String(rd.y);
+  }
+  if (rd.date_format === 3 && rd.y) return `1º Trimestre de ${rd.y}`;
+  if (rd.date_format === 4 && rd.y) return `2º Trimestre de ${rd.y}`;
+  if (rd.date_format === 5 && rd.y) return `3º Trimestre de ${rd.y}`;
+  if (rd.date_format === 6 && rd.y) return `4º Trimestre de ${rd.y}`;
+  if (rd.human && rd.human.toUpperCase() !== "TBD") {
+    return rd.human;
+  }
+  return null;
+}
+
+/**
+ * Descobre se o jogo já foi lançado (via igdb_id, image_id da capa ou nome, cacheados por 6h).
+ * Jogos sem data ou com data futura são tratados como não lançados (e não consultam o HowLongToBeat).
+ */
+async function fetchReleaseInfo(
+  nome: string,
+  imagem?: string | null,
+  igdbId?: number | null,
+): Promise<GameReleaseInfo | null> {
+  const fields =
+    "fields id, name, game_type, first_release_date, release_dates.date, release_dates.date_format, release_dates.human, release_dates.y, release_dates.m;";
+  let rows: (IgdbReleaseLookupRow & { name?: string })[] | null = null;
+
+  try {
+    if (igdbId) {
+      rows = await igdbQuery<IgdbReleaseLookupRow & { name?: string }>(
+        "games",
+        `${fields} where id = ${igdbId}; limit 1;`,
+        6 * 60 * 60 * 1000,
+      );
+    }
+    if (!rows || rows.length === 0) {
+      const coverId = extractIgdbCoverId(imagem);
+      if (coverId) {
+        rows = await igdbQuery<IgdbReleaseLookupRow & { name?: string }>(
+          "games",
+          `${fields} where cover.image_id = "${coverId}"; limit 1;`,
+          6 * 60 * 60 * 1000,
+        );
+      }
+    }
+    if ((!rows || rows.length === 0) && nome.trim().length >= 2) {
+      const escaped = stripEditionSuffixes(nome).replace(/"/g, "").trim();
+      if (escaped.length >= 2) {
+        const byName = await igdbQuery<IgdbReleaseLookupRow & { name?: string }>(
+          "games",
+          `search "${escaped}"; ${fields} where version_parent = null; limit 5;`,
+          6 * 60 * 60 * 1000,
+        );
+        if (byName && byName.length > 0) {
+          const normTarget = normalizeGameName(nome);
+          const exact = byName.find(
+            (r) => r.name && normalizeGameName(r.name) === normTarget,
+          );
+          rows = exact ? [exact] : [byName[0]];
+        }
+      }
+    }
+  } catch {
+    return null;
+  }
+
+  const row = rows?.[0];
+  if (!row) return null;
+
+  const nowUnix = Math.floor(Date.now() / 1000);
+  const allDates = row.release_dates ?? [];
+  const exactDates = allDates
+    .filter((rd) => rd.date_format === 0 && typeof rd.date === "number" && rd.date > 0)
+    .map((rd) => rd.date as number);
+
+  const earliestExact = exactDates.length > 0 ? Math.min(...exactDates) : null;
+  const referenceUnix = earliestExact ?? row.first_release_date ?? null;
+  const isUnreleased = referenceUnix === null || referenceUnix > nowUnix;
+
+  let releaseDateIso: string | null = null;
+  let releaseLabel: string | null = null;
+
+  if (earliestExact) {
+    releaseDateIso = new Date(earliestExact * 1000).toISOString().slice(0, 10);
+    releaseLabel = formatIsoPtBr(releaseDateIso);
+  } else if (allDates.length > 0) {
+    // Tenta extrair a janela prevista mais específica (Mês/Ano, Trimestre/Ano ou Ano)
+    const datedEntry =
+      allDates.find((rd) => rd.date_format === 1 && rd.y && rd.m) ??
+      allDates.find(
+        (rd) =>
+          typeof rd.date_format === "number" &&
+          rd.date_format >= 3 &&
+          rd.date_format <= 6 &&
+          rd.y,
+      ) ??
+      allDates.find((rd) => rd.date_format === 2 && rd.y) ??
+      allDates.find((rd) => rd.human && rd.human.toUpperCase() !== "TBD");
+
+    if (datedEntry) {
+      releaseLabel = formatReleaseDateLabel(datedEntry);
+    }
+  }
+
+  if (!releaseLabel && typeof row.first_release_date === "number" && row.first_release_date > 0) {
+    const iso = new Date(row.first_release_date * 1000).toISOString().slice(0, 10);
+    if (iso.endsWith("-12-31")) {
+      releaseLabel = iso.slice(0, 4);
+    } else {
+      releaseDateIso = iso;
+      releaseLabel = formatIsoPtBr(iso);
+    }
+  }
+
+  return {
+    igdbId: row.id,
+    releaseDateIso,
+    releaseLabel,
+    isUnreleased,
+    isDlc: row.game_type === 1 || row.game_type === 2 || row.game_type === 4,
+  };
+}
+
 async function fetchTimeToBeat(
   nome: string,
   imagem?: string | null,
@@ -436,7 +611,7 @@ async function fetchTimeToBeatFromIgdb(
 }
 
 // Short-lived in-memory caches to avoid redundant API calls when opening multiple modals
-let psnTitlesCache: { expiresAt: number; titles: any[] } | null = null;
+let psnTitlesCache: { npsso: string; expiresAt: number; titles: any[] } | null = null;
 let steamOwnedCache: { expiresAt: number; games: Array<{ appid: number; name?: string }> } | null =
   null;
 
@@ -449,7 +624,12 @@ async function fetchPsnGameAchievements(
 
   try {
     let titles: any[] = [];
-    if (!bypassCache && psnTitlesCache && psnTitlesCache.expiresAt > Date.now()) {
+    if (
+      !bypassCache &&
+      psnTitlesCache &&
+      psnTitlesCache.npsso === npsso &&
+      psnTitlesCache.expiresAt > Date.now()
+    ) {
       titles = psnTitlesCache.titles;
     } else {
       const accessCode = await exchangeNpssoForAccessCode(npsso);
@@ -461,6 +641,7 @@ async function fetchPsnGameAchievements(
       );
       titles = titlesResponse?.trophyTitles || [];
       psnTitlesCache = {
+        npsso,
         expiresAt: Date.now() + 2 * 60_000,
         titles,
       };
@@ -620,12 +801,17 @@ export const getGameModalDetails = createServerFn({ method: "GET" })
       nome: string;
       imagem?: string | null;
       plataforma?: string | null;
+      igdbId?: number | null;
       includeAchievements?: boolean;
       needTimeToBeat?: boolean;
       forceRefreshAchievements?: boolean;
     }) => ({
       nome: String(input?.nome ?? "").slice(0, 150),
       imagem: input?.imagem ? String(input.imagem).slice(0, 300) : null,
+      igdbId:
+        Number.isFinite(Number(input?.igdbId)) && Number(input?.igdbId) > 0
+          ? Math.floor(Number(input?.igdbId))
+          : null,
       plataforma: input?.plataforma ? String(input.plataforma).slice(0, 30) : null,
       includeAchievements: Boolean(input?.includeAchievements),
       needTimeToBeat: input?.needTimeToBeat !== false,
@@ -635,10 +821,14 @@ export const getGameModalDetails = createServerFn({ method: "GET" })
   .handler(async ({ data }): Promise<GameModalDetails> => {
     const nome = data.nome.trim();
     if (!nome) {
-      return { timeToBeat: null, achievements: null };
+      return { release: null, timeToBeat: null, achievements: null };
     }
 
-    const timePromise = data.needTimeToBeat
+    // Descobre o status de lançamento antes: jogos ainda não lançados não consultam o HowLongToBeat
+    const release = await fetchReleaseInfo(nome, data.imagem, data.igdbId);
+    const shouldFetchTime = data.needTimeToBeat && !release?.isUnreleased;
+
+    const timePromise = shouldFetchTime
       ? fetchTimeToBeat(nome, data.imagem)
       : Promise.resolve(null);
 
@@ -662,6 +852,7 @@ export const getGameModalDetails = createServerFn({ method: "GET" })
     ]);
 
     return {
+      release,
       timeToBeat: timeRes.status === "fulfilled" ? timeRes.value : null,
       achievements: achRes.status === "fulfilled" ? achRes.value : null,
     };

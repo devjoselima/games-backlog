@@ -34,7 +34,7 @@ export function extractIgdbImageId(url: string | null | undefined): string | nul
   return match ? match[1].toLowerCase() : null;
 }
 
-function normalizeGameTitle(str: string): string {
+export function normalizeGameTitle(str: string): string {
   return str
     .toLowerCase()
     .normalize("NFD")
@@ -176,7 +176,12 @@ export async function updateQueuePositions(
   }
 }
 
-export const STATUS_OPTIONS = ["Zerado", "Platinado", "Jogando", "Quero jogar"] as const;
+export const STATUS_OPTIONS = ["Quero jogar", "Jogando", "Zerado", "Platinado"] as const;
+
+export function formatGameStatus(status: string | null | undefined): string {
+  if (!status) return "—";
+  return status === "Quero jogar" ? "Backlog" : status;
+}
 export const PLATFORM_OPTIONS = ["PSN", "Steam", "Xbox", "Nintendo", "Epic", "Outra"] as const;
 export const GENERO_OPCOES = [
   "Ação",

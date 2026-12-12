@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState, useEffect, useRef, useMemo } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -10,16 +10,32 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Calendar } from "@/components/ui/calendar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { format } from "date-fns";
-import { Award, CalendarIcon, Clock, Medal, RefreshCw, Sparkles, Trash2, Trophy } from "lucide-react";
+import {
+  Award,
+  CalendarDays,
+  CalendarIcon,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  Medal,
+  RefreshCw,
+  Rocket,
+  Sparkles,
+  Trash2,
+  Trophy,
+} from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import {
   PLATFORM_OPTIONS,
   STATUS_OPTIONS,
+  formatGameStatus,
+  normalizeGameTitle,
   saveGameDetailsToDb,
   type Game,
   type PsnTrophyBreakdown,
 } from "@/lib/games";
-import { getGameModalDetails } from "@/lib/game-details.server";
+import { getGameModalDetails, type GameReleaseInfo } from "@/lib/game-details.server";
+import { calendarEventsQuery, createCalendarEvent } from "@/lib/calendar";
 
 function getHighResCover(url?: string | null): string | null {
   if (!url) return null;
@@ -60,8 +76,50 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
   });
   const [loadingTime, setLoadingTime] = useState(false);
   const [loadingTrophies, setLoadingTrophies] = useState(false);
+  const [releaseInfo, setReleaseInfo] = useState<GameReleaseInfo | null>(null);
   const wasOpenRef = useRef(false);
   const queryClient = useQueryClient();
+
+  const { data: calendarEvents = [] } = useQuery({
+    ...calendarEventsQuery,
+    enabled: open,
+  });
+
+  const existingCalendarReminder = useMemo(() => {
+    const normTitle = normalizeGameTitle(jogo.nome);
+    return (
+      calendarEvents.find(
+        (ev) =>
+          ev.tipo === "release" &&
+          ((jogo.igdb_id && ev.igdb_id === jogo.igdb_id) ||
+            ev.jogo_id === jogo.id ||
+            (normTitle && normalizeGameTitle(ev.titulo) === normTitle)),
+      ) ?? null
+    );
+  }, [calendarEvents, jogo.id, jogo.igdb_id, jogo.nome]);
+
+  const addToCalendarMutation = useMutation({
+    mutationFn: (dateIso: string) =>
+      createCalendarEvent({
+        data_evento: dateIso,
+        tipo: "release",
+        is_dlc: Boolean(releaseInfo?.isDlc),
+        titulo: jogo.nome,
+        imagem: jogo.imagem ?? capa ?? null,
+        igdb_id: jogo.igdb_id ?? releaseInfo?.igdbId ?? null,
+        jogo_id: jogo.id,
+        plataforma: form.plataforma || jogo.plataforma || null,
+        nota_lembrete: "Adicionado pela modal do jogo",
+      }),
+    onSuccess: (saved) => {
+      queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+      queryClient.invalidateQueries({ queryKey: ["calendar-personal-radar"] });
+      toast.success(
+        `Estreia agendada no Calendário para ${format(new Date(saved.data_evento + "T12:00:00"), "dd/MM/yyyy")}!`,
+      );
+    },
+    onError: (e: Error) => toast.error(e.message || "Não foi possível adicionar ao calendário."),
+  });
 
   const showTrophiesSection =
     form.status === "Jogando" || form.status === "Zerado" || form.status === "Platinado";
@@ -102,7 +160,8 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
       const res = await getGameModalDetails({
         data: {
           nome: jogo.nome,
-          imagem: jogo.imagem,
+          imagem: jogo.imagem ?? capa ?? null,
+          igdbId: jogo.igdb_id ?? null,
           plataforma: plat || null,
           includeAchievements: needAch,
           needTimeToBeat: needTime,
@@ -110,8 +169,12 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
         },
       });
 
+      if (res.release !== undefined) {
+        setReleaseInfo(res.release ?? null);
+      }
+
       const patch: Partial<typeof details> = {};
-      if (needTime && res.timeToBeat) {
+      if (needTime && !res.release?.isUnreleased && res.timeToBeat) {
         patch.tempo_zerar = res.timeToBeat.mainHours;
         patch.tempo_platinar = res.timeToBeat.completionistHours;
       }
@@ -294,59 +357,128 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
                 </DialogTitle>
               </DialogHeader>
 
-              {/* Cards de Tempo (Zerar / Platinar) logo abaixo do título */}
-              <div className="relative grid grid-cols-2 gap-2">
-                <div className="flex items-center gap-2.5 rounded-lg border border-border/80 bg-surface-2/70 px-2.5 py-2">
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-ember/15 text-ember">
-                    <Clock className="h-3.5 w-3.5" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-medium text-muted-foreground leading-none">
-                      Zerar
-                    </p>
-                    {loadingTime && details.tempo_zerar === null ? (
-                      <Skeleton className="mt-1 h-4 w-12" />
-                    ) : (
-                      <p className="mt-1 text-sm font-semibold text-foreground leading-none">
-                        {details.tempo_zerar !== null
-                          ? `~${String(details.tempo_zerar).replace(".", ",")}h`
-                          : "—"}
+              {/* Jogo ainda não lançado -> aviso + botão Adicionar no Calendário (sem consultar HLTB) */}
+              {releaseInfo?.isUnreleased ? (
+                <div className="space-y-2 rounded-xl border border-primary/40 bg-primary/10 p-3">
+                  <div className="flex items-start gap-2.5">
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary/20 text-primary">
+                      <Rocket className="h-3.5 w-3.5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-rose-100">
+                        Jogo ainda não lançado
                       </p>
-                    )}
+                      <p className="mt-0.5 text-[11px] text-rose-200/85">
+                        {releaseInfo.releaseDateIso
+                          ? `Lançamento previsto para ${format(
+                              new Date(releaseInfo.releaseDateIso + "T12:00:00"),
+                              "dd/MM/yyyy",
+                            )}`
+                          : releaseInfo.releaseLabel
+                            ? `Lançamento previsto: ${releaseInfo.releaseLabel}`
+                            : "Data oficial de lançamento ainda não definida (TBD)"}
+                      </p>
+                    </div>
                   </div>
-                </div>
 
-                <div className="flex items-center justify-between gap-1 rounded-lg border border-border/80 bg-surface-2/70 px-2.5 py-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-platinum/15 text-platinum">
-                      <Trophy className="h-3.5 w-3.5" />
+                  {existingCalendarReminder ? (
+                    <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-bold text-emerald-300">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      No Calendário (
+                      {format(
+                        new Date(existingCalendarReminder.data_evento + "T12:00:00"),
+                        "dd/MM/yyyy",
+                      )}
+                      )
+                    </div>
+                  ) : releaseInfo.releaseDateIso ? (
+                    <button
+                      type="button"
+                      disabled={addToCalendarMutation.isPending}
+                      onClick={() =>
+                        addToCalendarMutation.mutate(releaseInfo.releaseDateIso!)
+                      }
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white shadow-[0_0_14px_rgba(244,63,94,0.35)] transition-all hover:bg-primary/90 disabled:opacity-60 cursor-pointer"
+                    >
+                      {addToCalendarMutation.isPending ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <CalendarDays className="h-3.5 w-3.5" />
+                      )}
+                      Adicionar no Calendário
+                    </button>
+                  ) : (
+                    <div className="space-y-1">
+                      <button
+                        type="button"
+                        disabled
+                        title="Aguardando confirmação da data oficial de lançamento"
+                        className="inline-flex w-full cursor-not-allowed items-center justify-center gap-1.5 rounded-lg border border-border/70 bg-surface-2/60 px-3 py-1.5 text-xs font-semibold text-muted-foreground opacity-70"
+                      >
+                        <CalendarDays className="h-3.5 w-3.5" />
+                        Adicionar no Calendário
+                      </button>
+                      <p className="text-[10px] text-muted-foreground">
+                        Disponível assim que a data exata de estreia for confirmada.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                /* Cards de Tempo (Zerar / Platinar) logo abaixo do título */
+                <div className="relative grid grid-cols-2 gap-2">
+                  <div className="flex items-center gap-2.5 rounded-lg border border-border/80 bg-surface-2/70 px-2.5 py-2">
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-ember/15 text-ember">
+                      <Clock className="h-3.5 w-3.5" />
                     </div>
                     <div className="min-w-0">
                       <p className="text-[11px] font-medium text-muted-foreground leading-none">
-                        Platinar
+                        Zerar
                       </p>
-                      {loadingTime && details.tempo_platinar === null ? (
+                      {loadingTime && details.tempo_zerar === null ? (
                         <Skeleton className="mt-1 h-4 w-12" />
                       ) : (
                         <p className="mt-1 text-sm font-semibold text-foreground leading-none">
-                          {details.tempo_platinar !== null
-                            ? `~${String(details.tempo_platinar).replace(".", ",")}h`
+                          {details.tempo_zerar !== null
+                            ? `~${String(details.tempo_zerar).replace(".", ",")}h`
                             : "—"}
                         </p>
                       )}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void fetchAndPersistDetails({ forceTime: true })}
-                    disabled={loadingTime}
-                    className="rounded p-1 text-muted-foreground transition-colors hover:bg-surface hover:text-foreground disabled:opacity-50 cursor-pointer shrink-0"
-                    title="Atualizar tempos do HowLongToBeat"
-                  >
-                    <RefreshCw className={`h-3 w-3 ${loadingTime ? "animate-spin text-ember" : ""}`} />
-                  </button>
+
+                  <div className="flex items-center justify-between gap-1 rounded-lg border border-border/80 bg-surface-2/70 px-2.5 py-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-platinum/15 text-platinum">
+                        <Trophy className="h-3.5 w-3.5" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-muted-foreground leading-none">
+                          Platinar
+                        </p>
+                        {loadingTime && details.tempo_platinar === null ? (
+                          <Skeleton className="mt-1 h-4 w-12" />
+                        ) : (
+                          <p className="mt-1 text-sm font-semibold text-foreground leading-none">
+                            {details.tempo_platinar !== null
+                              ? `~${String(details.tempo_platinar).replace(".", ",")}h`
+                              : "—"}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void fetchAndPersistDetails({ forceTime: true })}
+                      disabled={loadingTime}
+                      className="rounded p-1 text-muted-foreground transition-colors hover:bg-surface hover:text-foreground disabled:opacity-50 cursor-pointer shrink-0"
+                      title="Atualizar tempos do HowLongToBeat"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${loadingTime ? "animate-spin text-ember" : ""}`} />
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Status e Plataforma preenchendo a base ao lado da capa */}
               <div className="grid grid-cols-2 gap-2.5 pt-0.5">
@@ -372,7 +504,9 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
                     </SelectTrigger>
                     <SelectContent>
                       {STATUS_OPTIONS.map((s) => (
-                        <SelectItem key={s} value={s}>{s}</SelectItem>
+                        <SelectItem key={s} value={s}>
+                          {formatGameStatus(s)}
+                        </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>

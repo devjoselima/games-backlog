@@ -17,7 +17,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { format } from "date-fns";
 import {
   AlertTriangle,
+  CalendarDays,
   CalendarIcon,
+  CheckCircle2,
   Clock,
   Flag,
   Gamepad2,
@@ -26,6 +28,7 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  Rocket,
   Search,
   Star,
   Tag,
@@ -35,21 +38,23 @@ import {
 import { supabase } from "@/integrations/supabase/client";
 import {
   PLATFORM_OPTIONS,
+  formatGameStatus,
   gamesQuery,
   getBacklogQueue,
   isSameIgdbGame,
+  normalizeGameTitle,
   updateQueuePositions,
 } from "@/lib/games";
 import { searchGames } from "@/lib/game-search.functions";
-import { getGameModalDetails } from "@/lib/game-details.server";
+import { getGameModalDetails, type GameReleaseInfo } from "@/lib/game-details.server";
+import { calendarEventsQuery, createCalendarEvent } from "@/lib/calendar";
 import { translateGenres } from "@/routes/index";
-import { useNavigate } from "@tanstack/react-router";
 
 const vazio = {
   nome: "",
   genero: "",
   plataforma: "",
-  status: "Zerado",
+  status: "Quero jogar",
   data_zerado: "",
   data_platinado: "",
   nota: "",
@@ -62,6 +67,7 @@ export type InitialLogGame = {
   imagem?: string | null;
   genero?: string | null;
   status?: string;
+  dataLancamentoIso?: string | null;
 };
 
 function getHighResCover(url?: string | null): string | null {
@@ -114,6 +120,11 @@ export function LogGameModal({
   const [search, setBusca] = useState("");
   const [selectedCover, setCapaSelecionada] = useState<string | null>(null);
   const [selectedIgdbId, setSelectedIgdbId] = useState<number | null>(null);
+  const [selectedReleaseDateIso, setSelectedReleaseDateIso] = useState<string | null>(
+    null,
+  );
+  const [selectedIsDlc, setSelectedIsDlc] = useState(false);
+  const [releaseInfo, setReleaseInfo] = useState<GameReleaseInfo | null>(null);
   const [searchTerm, setTermoBusca] = useState("");
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const [filaOpcao, setFilaOpcao] = useState<"none" | "end" | "top">("none");
@@ -125,9 +136,12 @@ export function LogGameModal({
 
   const blurTimerRef = useRef<number | null>(null);
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const { data: games = [] } = useQuery({
     ...gamesQuery,
+    enabled: open,
+  });
+  const { data: calendarEvents = [] } = useQuery({
+    ...calendarEventsQuery,
     enabled: open,
   });
 
@@ -141,20 +155,44 @@ export function LogGameModal({
       });
       setCapaSelecionada(initialGame.imagem ?? null);
       setSelectedIgdbId(initialGame.igdbId ?? null);
+      setSelectedReleaseDateIso(initialGame.dataLancamentoIso ?? null);
+      setSelectedIsDlc(false);
+      setReleaseInfo(null);
       setBusca("");
       setSugestoesAbertas(false);
     } else if (!open) {
       setTimeEstimate({ tempo_zerar: null, tempo_platinar: null });
+      setReleaseInfo(null);
       setLoadingTime(false);
     }
   }, [open, initialGame]);
 
-  // Busca estimativa HLTB (Zerar / Platinar) automaticamente ao selecionar um jogo
+  // Busca status de lançamento e estimativa HLTB (jogos ainda não lançados pulam o HLTB)
   useEffect(() => {
     if (!open || !form.nome.trim()) {
       setTimeEstimate({ tempo_zerar: null, tempo_platinar: null });
+      setReleaseInfo(null);
       return;
     }
+
+    const nowIso = format(new Date(), "yyyy-MM-dd");
+    // Se já sabemos pela busca que a data exata é futura, nem consulta o HowLongToBeat
+    if (selectedReleaseDateIso && selectedReleaseDateIso > nowIso) {
+      setTimeEstimate({ tempo_zerar: null, tempo_platinar: null });
+      setReleaseInfo({
+        igdbId: selectedIgdbId,
+        releaseDateIso: selectedReleaseDateIso,
+        releaseLabel: format(
+          new Date(selectedReleaseDateIso + "T12:00:00"),
+          "dd/MM/yyyy",
+        ),
+        isUnreleased: true,
+        isDlc: selectedIsDlc,
+      });
+      setLoadingTime(false);
+      return;
+    }
+
     let cancelled = false;
     setLoadingTime(true);
     void (async () => {
@@ -163,16 +201,27 @@ export function LogGameModal({
           data: {
             nome: form.nome.trim(),
             imagem: selectedCover,
+            igdbId: selectedIgdbId,
             plataforma: form.plataforma || null,
             includeAchievements: false,
             needTimeToBeat: true,
           },
         });
-        if (!cancelled && res.timeToBeat) {
-          setTimeEstimate({
-            tempo_zerar: res.timeToBeat.mainHours,
-            tempo_platinar: res.timeToBeat.completionistHours,
-          });
+        if (!cancelled) {
+          if (res.release !== undefined) {
+            setReleaseInfo(res.release ?? null);
+            if (res.release?.releaseDateIso && !selectedReleaseDateIso) {
+              setSelectedReleaseDateIso(res.release.releaseDateIso);
+            }
+          }
+          if (!res.release?.isUnreleased && res.timeToBeat) {
+            setTimeEstimate({
+              tempo_zerar: res.timeToBeat.mainHours,
+              tempo_platinar: res.timeToBeat.completionistHours,
+            });
+          } else {
+            setTimeEstimate({ tempo_zerar: null, tempo_platinar: null });
+          }
         }
       } catch {
         // ignore HLTB errors
@@ -183,7 +232,7 @@ export function LogGameModal({
     return () => {
       cancelled = true;
     };
-  }, [open, form.nome, selectedCover]);
+  }, [open, form.nome, selectedCover, selectedIgdbId, selectedReleaseDateIso, selectedIsDlc]);
 
   const duplicatedGame = form.nome
     ? games.find((g) =>
@@ -248,6 +297,8 @@ export function LogGameModal({
     nome: string;
     genero: string | null;
     imagem: string | null;
+    dataLancamentoIso?: string | null;
+    isDlc?: boolean;
   }) => {
     const translated = translateGenres(s.genero);
     const primaryGenre =
@@ -256,6 +307,8 @@ export function LogGameModal({
     set("genero")(primaryGenre);
     setCapaSelecionada(s.imagem ?? null);
     setSelectedIgdbId(Number(s.id) || null);
+    setSelectedReleaseDateIso(s.dataLancamentoIso ?? null);
+    setSelectedIsDlc(Boolean(s.isDlc));
     setSugestoesAbertas(false);
   };
 
@@ -327,7 +380,13 @@ export function LogGameModal({
         }
       }
 
-      const { error } = await supabase.from("jogos").insert(payload);
+      let insertedGameId: string | null = null;
+      const { data: insertedRow, error } = await supabase
+        .from("jogos")
+        .insert(payload)
+        .select("id")
+        .maybeSingle();
+
       if (error) {
         if (
           error.message?.includes("igdb_id") ||
@@ -341,31 +400,148 @@ export function LogGameModal({
           delete payload.fila_posicao;
           delete payload.tempo_zerar;
           delete payload.tempo_platinar;
-          const retry = await supabase.from("jogos").insert(payload);
+          const retry = await supabase
+            .from("jogos")
+            .insert(payload)
+            .select("id")
+            .maybeSingle();
           if (retry.error) throw retry.error;
+          insertedGameId = retry.data?.id ?? null;
         } else {
           throw error;
         }
+      } else {
+        insertedGameId = insertedRow?.id ?? null;
       }
+
+      // Se adicionou ao Backlog um jogo/DLC que ainda não lançou E possui data exata de estreia, cria lembrete automático no Calendário
+      let createdReleaseReminderDate: string | null = null;
+      const nowIso = format(new Date(), "yyyy-MM-dd");
+      const exactReleaseDate =
+        selectedReleaseDateIso ??
+        (releaseInfo?.isUnreleased ? releaseInfo.releaseDateIso : null);
+      if (
+        form.status === "Quero jogar" &&
+        exactReleaseDate &&
+        /^\d{4}-\d{2}-\d{2}$/.test(exactReleaseDate) &&
+        exactReleaseDate > nowIso
+      ) {
+        const cleanTitle = form.nome.trim();
+        const { data: existingEvents } = await supabase
+          .from("calendario_eventos")
+          .select("id, igdb_id, titulo")
+          .eq("user_id", uid)
+          .eq("tipo", "release");
+
+        const normTarget = normalizeGameTitle(cleanTitle);
+        const alreadyHasReminder = (existingEvents ?? []).some(
+          (ev) =>
+            (selectedIgdbId && ev.igdb_id === selectedIgdbId) ||
+            (normTarget && normalizeGameTitle(ev.titulo) === normTarget),
+        );
+
+        if (!alreadyHasReminder) {
+          const { error: calErr } = await supabase
+            .from("calendario_eventos")
+            .insert({
+              user_id: uid,
+              data_evento: exactReleaseDate,
+              tipo: "release",
+              is_dlc: Boolean(selectedIsDlc || releaseInfo?.isDlc),
+              titulo: cleanTitle,
+              imagem: selectedCover,
+              igdb_id: selectedIgdbId ?? releaseInfo?.igdbId ?? null,
+              jogo_id: insertedGameId,
+              plataforma: form.plataforma || null,
+              tempo_estimado: null,
+              nota_lembrete: "Adicionado automaticamente ao salvar no Backlog",
+            });
+
+          if (!calErr) {
+            createdReleaseReminderDate = exactReleaseDate;
+          }
+        }
+      }
+
+      return { createdReleaseReminderDate };
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["games"] });
-      toast.success("Game cadastrado na coleção!");
+    onSuccess: async (res) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["games"] }),
+        queryClient.invalidateQueries({ queryKey: ["calendar-events"] }),
+        queryClient.invalidateQueries({ queryKey: ["calendar-personal-radar"] }),
+      ]);
+
+      if (res?.createdReleaseReminderDate) {
+        const formatted = format(
+          new Date(res.createdReleaseReminderDate + "T12:00:00"),
+          "dd/MM/yyyy",
+        );
+        toast.success(
+          `Adicionado ao Backlog e lembrete de estreia criado para ${formatted} no Calendário!`,
+        );
+      } else {
+        toast.success("Jogo adicionado à coleção!");
+      }
+
       setForm({ ...vazio });
       setBusca("");
       setCapaSelecionada(null);
       setSelectedIgdbId(null);
+      setSelectedReleaseDateIso(null);
+      setSelectedIsDlc(false);
       setFilaOpcao("none");
       setOpen(false);
-      if (!stayOnPage) {
-        navigate({ to: "/profile" });
-      }
     },
     onError: (e: Error) => toast.error(e.message),
   });
 
   const highResCapa = getHighResCover(selectedCover);
   const todayIso = () => format(new Date(), "yyyy-MM-dd");
+
+  const effectiveReleaseDateIso =
+    selectedReleaseDateIso ??
+    (releaseInfo?.isUnreleased ? releaseInfo.releaseDateIso : null);
+  const isUnreleased = Boolean(
+    (effectiveReleaseDateIso && effectiveReleaseDateIso > todayIso()) ||
+      releaseInfo?.isUnreleased,
+  );
+
+  const existingCalendarReminder = useMemo(() => {
+    const cleanName = form.nome.trim();
+    if (!cleanName) return null;
+    const normTitle = normalizeGameTitle(cleanName);
+    return (
+      calendarEvents.find(
+        (ev) =>
+          ev.tipo === "release" &&
+          ((selectedIgdbId && ev.igdb_id === selectedIgdbId) ||
+            (normTitle && normalizeGameTitle(ev.titulo) === normTitle)),
+      ) ?? null
+    );
+  }, [calendarEvents, form.nome, selectedIgdbId]);
+
+  const addToCalendarMutation = useMutation({
+    mutationFn: (dateIso: string) =>
+      createCalendarEvent({
+        data_evento: dateIso,
+        tipo: "release",
+        is_dlc: Boolean(selectedIsDlc || releaseInfo?.isDlc),
+        titulo: form.nome.trim(),
+        imagem: selectedCover,
+        igdb_id: selectedIgdbId ?? releaseInfo?.igdbId ?? null,
+        plataforma: form.plataforma || null,
+        nota_lembrete: "Adicionado pela modal de jogo",
+      }),
+    onSuccess: (saved) => {
+      queryClient.invalidateQueries({ queryKey: ["calendar-events"] });
+      queryClient.invalidateQueries({ queryKey: ["calendar-personal-radar"] });
+      toast.success(
+        `Estreia agendada no Calendário para ${format(new Date(saved.data_evento + "T12:00:00"), "dd/MM/yyyy")}!`,
+      );
+    },
+    onError: (e: Error) => toast.error(e.message || "Não foi possível adicionar ao calendário."),
+  });
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -425,48 +601,117 @@ export function LogGameModal({
                   </DialogTitle>
                 </DialogHeader>
 
-                {/* Cards de Tempo Estimado (HowLongToBeat) */}
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="flex items-center gap-2.5 rounded-lg border border-border/80 bg-surface-2/70 px-2.5 py-2">
-                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-ember/15 text-ember">
-                      <Clock className="h-3.5 w-3.5" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-medium text-muted-foreground leading-none">
-                        Zerar
-                      </p>
-                      {loadingTime ? (
-                        <Skeleton className="mt-1 h-4 w-12" />
-                      ) : (
-                        <p className="mt-1 text-sm font-semibold text-foreground leading-none">
-                          {timeEstimate.tempo_zerar !== null
-                            ? `~${String(timeEstimate.tempo_zerar).replace(".", ",")}h`
-                            : "—"}
+                {/* Jogo ainda não lançado -> aviso + botão Adicionar no Calendário (sem HLTB) */}
+                {isUnreleased ? (
+                  <div className="space-y-2 rounded-xl border border-primary/40 bg-primary/10 p-3">
+                    <div className="flex items-start gap-2.5">
+                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary/20 text-primary">
+                        <Rocket className="h-3.5 w-3.5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-rose-100">
+                          Jogo ainda não lançado
                         </p>
-                      )}
+                        <p className="mt-0.5 text-[11px] text-rose-200/85">
+                          {effectiveReleaseDateIso
+                            ? `Será lançado em ${format(
+                                new Date(effectiveReleaseDateIso + "T12:00:00"),
+                                "dd/MM/yyyy",
+                              )}`
+                            : releaseInfo?.releaseLabel
+                              ? `Lançamento previsto: ${releaseInfo.releaseLabel}`
+                              : "Data oficial de lançamento ainda não definida (TBD)"}
+                        </p>
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="flex items-center gap-2.5 rounded-lg border border-border/80 bg-surface-2/70 px-2.5 py-2">
-                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-platinum/15 text-platinum">
-                      <Trophy className="h-3.5 w-3.5" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-medium text-muted-foreground leading-none">
-                        Platinar
-                      </p>
-                      {loadingTime ? (
-                        <Skeleton className="mt-1 h-4 w-12" />
-                      ) : (
-                        <p className="mt-1 text-sm font-semibold text-foreground leading-none">
-                          {timeEstimate.tempo_platinar !== null
-                            ? `~${String(timeEstimate.tempo_platinar).replace(".", ",")}h`
-                            : "—"}
+                    {existingCalendarReminder ? (
+                      <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-bold text-emerald-300">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        No Calendário (
+                        {format(
+                          new Date(existingCalendarReminder.data_evento + "T12:00:00"),
+                          "dd/MM/yyyy",
+                        )}
+                        )
+                      </div>
+                    ) : effectiveReleaseDateIso ? (
+                      <button
+                        type="button"
+                        disabled={addToCalendarMutation.isPending}
+                        onClick={() =>
+                          addToCalendarMutation.mutate(effectiveReleaseDateIso)
+                        }
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white shadow-[0_0_14px_rgba(244,63,94,0.35)] transition-all hover:bg-primary/90 disabled:opacity-60 cursor-pointer"
+                      >
+                        {addToCalendarMutation.isPending ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <CalendarDays className="h-3.5 w-3.5" />
+                        )}
+                        Adicionar no Calendário
+                      </button>
+                    ) : (
+                      <div className="space-y-1">
+                        <button
+                          type="button"
+                          disabled
+                          title="Aguardando confirmação da data oficial de lançamento"
+                          className="inline-flex w-full cursor-not-allowed items-center justify-center gap-1.5 rounded-lg border border-border/70 bg-surface-2/60 px-3 py-1.5 text-xs font-semibold text-muted-foreground opacity-70"
+                        >
+                          <CalendarDays className="h-3.5 w-3.5" />
+                          Adicionar no Calendário
+                        </button>
+                        <p className="text-[10px] text-muted-foreground">
+                          Disponível assim que a data exata de estreia for confirmada.
                         </p>
-                      )}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  /* Cards de Tempo Estimado (HowLongToBeat) */
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="flex items-center gap-2.5 rounded-lg border border-border/80 bg-surface-2/70 px-2.5 py-2">
+                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-ember/15 text-ember">
+                        <Clock className="h-3.5 w-3.5" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-muted-foreground leading-none">
+                          Zerar
+                        </p>
+                        {loadingTime ? (
+                          <Skeleton className="mt-1 h-4 w-12" />
+                        ) : (
+                          <p className="mt-1 text-sm font-semibold text-foreground leading-none">
+                            {timeEstimate.tempo_zerar !== null
+                              ? `~${String(timeEstimate.tempo_zerar).replace(".", ",")}h`
+                              : "—"}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2.5 rounded-lg border border-border/80 bg-surface-2/70 px-2.5 py-2">
+                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-platinum/15 text-platinum">
+                        <Trophy className="h-3.5 w-3.5" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-muted-foreground leading-none">
+                          Platinar
+                        </p>
+                        {loadingTime ? (
+                          <Skeleton className="mt-1 h-4 w-12" />
+                        ) : (
+                          <p className="mt-1 text-sm font-semibold text-foreground leading-none">
+                            {timeEstimate.tempo_platinar !== null
+                              ? `~${String(timeEstimate.tempo_platinar).replace(".", ",")}h`
+                              : "—"}
+                          </p>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
                 <div>
                   <button
@@ -475,6 +720,8 @@ export function LogGameModal({
                       set("nome")("");
                       setCapaSelecionada(null);
                       setSelectedIgdbId(null);
+                      setSelectedReleaseDateIso(null);
+                      setSelectedIsDlc(false);
                       setBusca("");
                       setSugestoesAbertas(true);
                     }}
@@ -621,11 +868,21 @@ export function LogGameModal({
                             </p>
                             <p className="truncate text-[11px] text-muted-foreground">
                               {translateGenres(s.genero)}
+                              {s.dataLancamentoIso &&
+                                s.dataLancamentoIso > todayIso() && (
+                                  <span className="ml-1.5 font-semibold text-primary">
+                                    · Estreia{" "}
+                                    {format(
+                                      new Date(s.dataLancamentoIso + "T12:00:00"),
+                                      "dd/MM/yyyy",
+                                    )}
+                                  </span>
+                                )}
                             </p>
                           </div>
                           {alreadyOwned && (
                             <span className="shrink-0 rounded-md border border-amber-400/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-400">
-                              {alreadyOwned.status}
+                              {formatGameStatus(alreadyOwned.status)}
                             </span>
                           )}
                         </button>
@@ -649,7 +906,7 @@ export function LogGameModal({
               <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
               <span>
                 Você já possui <strong>{duplicatedGame.nome}</strong> cadastrado como{" "}
-                <strong>{duplicatedGame.status}</strong>.
+                <strong>{formatGameStatus(duplicatedGame.status)}</strong>.
               </span>
             </div>
           )}

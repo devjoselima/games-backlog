@@ -444,6 +444,7 @@ function SearchGamesPage() {
                     imagem: item.imagem,
                     genero: translatedGenre !== "Outros" ? translatedGenre.split(",")[0].trim() : "",
                     status: "Quero jogar",
+                    dataLancamentoIso: item.dataLancamentoIso,
                   }}
                   stayOnPage
                 >
