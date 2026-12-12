@@ -97,6 +97,7 @@ export type Database = {
           genero: string | null
           horas_jogadas: number | null
           id: string
+          igdb_id: number | null
           imagem: string | null
           nome: string
           nota: number | null
@@ -120,6 +121,7 @@ export type Database = {
           genero?: string | null
           horas_jogadas?: number | null
           id?: string
+          igdb_id?: number | null
           imagem?: string | null
           nome: string
           nota?: number | null
@@ -143,6 +145,7 @@ export type Database = {
           genero?: string | null
           horas_jogadas?: number | null
           id?: string
+          igdb_id?: number | null
           imagem?: string | null
           nome?: string
           nota?: number | null
