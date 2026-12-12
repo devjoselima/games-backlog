@@ -1,8 +1,24 @@
 import { createMiddleware } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
-import { createClient } from '@supabase/supabase-js'
+import { createClient, type User } from '@supabase/supabase-js'
 import type { Database } from './types'
 import { getServerEnv } from '../../lib/igdb.server'
+
+const VERIFIED_TOKEN_TTL_MS = 5 * 60_000;
+const MAX_VERIFIED_TOKENS = 200;
+const verifiedTokenCache = new Map<string, { user: User; expiresAt: number }>();
+
+function getJwtExpMs(token: string): number | null {
+  try {
+    const payloadPart = token.split('.')[1];
+    if (!payloadPart) return null;
+    const normalized = payloadPart.replace(/-/g, '+').replace(/_/g, '/');
+    const json = JSON.parse(atob(normalized)) as { exp?: number };
+    return typeof json.exp === 'number' ? json.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
 
 function isNewSupabaseApiKey(value: string): boolean {
   return value.startsWith('sb_publishable_') || value.startsWith('sb_secret_');
@@ -95,9 +111,35 @@ export const requireSupabaseAuth = createMiddleware({ type: 'function' }).server
       }
     );
 
+    const now = Date.now();
+    const cachedAuth = verifiedTokenCache.get(token);
+    if (cachedAuth && cachedAuth.expiresAt > now) {
+      return next({
+        context: {
+          supabase,
+          userId: cachedAuth.user.id,
+          user: cachedAuth.user,
+        },
+      });
+    }
+
     const { data, error } = await supabase.auth.getUser(token);
     if (error || !data?.user) {
+      verifiedTokenCache.delete(token);
       throw new Error('Unauthorized: Invalid token');
+    }
+
+    const jwtExpMs = getJwtExpMs(token);
+    const expiresAt = jwtExpMs
+      ? Math.min(now + VERIFIED_TOKEN_TTL_MS, jwtExpMs - 10_000)
+      : now + VERIFIED_TOKEN_TTL_MS;
+
+    if (expiresAt > now) {
+      if (verifiedTokenCache.size >= MAX_VERIFIED_TOKENS) {
+        const oldest = verifiedTokenCache.keys().next().value;
+        if (oldest) verifiedTokenCache.delete(oldest);
+      }
+      verifiedTokenCache.set(token, { user: data.user, expiresAt });
     }
 
     return next({

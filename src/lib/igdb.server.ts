@@ -1,11 +1,20 @@
 // Cliente otimizado da IGDB (Twitch Client Credentials) com cache LRU em memória,
 // deduplicação de chamadas em voo, rate limiter sem atraso ocioso e capas em WebP.
+import dns from "node:dns";
 import fs from "node:fs";
 import path from "node:path";
+
+try {
+  dns.setDefaultResultOrder("ipv4first");
+} catch {
+  // ignore in edge runtimes where node:dns is stubbed
+}
 
 type Token = { valor: string; expiraEm: number };
 let tokenCache: Token | null = null;
 let dotEnvCache: Record<string, string> | null = null;
+let dotEnvLastMtime = 0;
+let dotEnvLastStatAt = 0;
 
 type CacheEntry = {
   data: unknown;
@@ -16,35 +25,47 @@ const MAX_CACHE_ENTRIES = 500;
 const igdbResponseCache = new Map<string, CacheEntry>();
 const inflightRequests = new Map<string, Promise<unknown>>();
 
-export function getServerEnv(key: string): string | undefined {
-  if (process.env[key]) return process.env[key];
-  if (!dotEnvCache) {
-    dotEnvCache = {};
-    try {
-      const envPath = path.resolve(process.cwd(), ".env");
-      if (fs.existsSync(envPath)) {
-        const content = fs.readFileSync(envPath, "utf-8");
-        for (const line of content.split(/\r?\n/)) {
-          const trimmed = line.trim();
-          if (!trimmed || trimmed.startsWith("#")) continue;
-          const eqIdx = trimmed.indexOf("=");
-          if (eqIdx === -1) continue;
-          const k = trimmed.slice(0, eqIdx).trim();
-          const v = trimmed
-            .slice(eqIdx + 1)
-            .trim()
-            .replace(/^["']|["']$/g, "");
-          if (k) {
-            dotEnvCache[k] = v;
-            if (!process.env[k]) process.env[k] = v;
-          }
-        }
-      }
-    } catch {
-      // ignore fs errors in serverless environments where process.env is already populated
+function reloadDotEnvIfChanged(): void {
+  const now = Date.now();
+  if (dotEnvCache && now - dotEnvLastStatAt < 2000) return;
+  dotEnvLastStatAt = now;
+
+  try {
+    const envPath = path.resolve(process.cwd(), ".env");
+    if (!fs.existsSync(envPath)) {
+      if (!dotEnvCache) dotEnvCache = {};
+      return;
     }
+    const stat = fs.statSync(envPath);
+    if (dotEnvCache && stat.mtimeMs === dotEnvLastMtime) return;
+
+    dotEnvLastMtime = stat.mtimeMs;
+    const parsed: Record<string, string> = {};
+    const content = fs.readFileSync(envPath, "utf-8");
+    for (const line of content.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eqIdx = trimmed.indexOf("=");
+      if (eqIdx === -1) continue;
+      const k = trimmed.slice(0, eqIdx).trim();
+      const v = trimmed
+        .slice(eqIdx + 1)
+        .trim()
+        .replace(/^["']|["']$/g, "");
+      if (k) {
+        parsed[k] = v;
+        process.env[k] = v;
+      }
+    }
+    dotEnvCache = parsed;
+  } catch {
+    if (!dotEnvCache) dotEnvCache = {};
   }
-  return process.env[key] ?? dotEnvCache[key];
+}
+
+export function getServerEnv(key: string): string | undefined {
+  reloadDotEnvIfChanged();
+  return dotEnvCache?.[key] ?? process.env[key];
 }
 
 async function obterToken(): Promise<string | null> {
@@ -146,7 +167,7 @@ export async function igdbQuery<T>(
       });
       if (!res.ok) return null;
       const json = (await res.json()) as T[];
-      if (ttlMs > 0 && Array.isArray(json) && json.length > 0) {
+      if (ttlMs > 0 && Array.isArray(json)) {
         setCached(cacheKey, json, ttlMs);
       }
       return json;
