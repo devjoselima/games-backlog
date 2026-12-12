@@ -1,4 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
+import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { getServerEnv } from "./igdb.server";
+
+const STEAM_SYNC_COOLDOWN_MS = 20_000;
+const steamSyncLastRunByUser = new Map<string, number>();
 
 function normalizeName(name: string): string {
   let n = name.toLowerCase();
@@ -66,11 +71,45 @@ export type SyncResult = {
 };
 
 export const syncSteamLibrary = createServerFn({ method: "POST" })
-  .validator((input: { steamId: string; localGames: { id: string; nome: string; status: string; horas_jogadas: number | null; trofeus_obtidos?: number | null; trofeus_totais?: number | null }[] }) => input)
-  .handler(async ({ data }): Promise<SyncResult[]> => {
+  .middleware([requireSupabaseAuth])
+  .validator(
+    (input: {
+      steamId: string;
+      localGames: {
+        id: string;
+        nome: string;
+        status: string;
+        horas_jogadas: number | null;
+        trofeus_obtidos?: number | null;
+        trofeus_totais?: number | null;
+      }[];
+    }) => {
+      const steamId = String(input?.steamId ?? "").trim();
+      if (!/^\d{17}$/.test(steamId)) {
+        throw new Error("Steam ID inválido. Informe um SteamID64 com 17 dígitos.");
+      }
+      const localGames = Array.isArray(input?.localGames)
+        ? input.localGames.slice(0, 500)
+        : [];
+      return { steamId, localGames };
+    },
+  )
+  .handler(async ({ data, context }): Promise<SyncResult[]> => {
+    const now = Date.now();
+    const lastRun = steamSyncLastRunByUser.get(context.userId) ?? 0;
+    const remainingMs = STEAM_SYNC_COOLDOWN_MS - (now - lastRun);
+    if (remainingMs > 0) {
+      const secs = Math.ceil(remainingMs / 1000);
+      throw new Error(`Aguarde ${secs}s antes de sincronizar a Steam novamente.`);
+    }
+    steamSyncLastRunByUser.set(context.userId, now);
+
     const { steamId, localGames } = data;
-    const apiKey = process.env["STEAM_API_KEY"];
-    if (!apiKey) throw new Error("STEAM_API_KEY não configurada no servidor.");
+    const apiKey = getServerEnv("STEAM_API_KEY");
+    if (!apiKey) {
+      steamSyncLastRunByUser.delete(context.userId);
+      throw new Error("STEAM_API_KEY não configurada no servidor.");
+    }
 
     const inputJson = encodeURIComponent(
       JSON.stringify({

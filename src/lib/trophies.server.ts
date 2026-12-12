@@ -5,6 +5,11 @@ import {
   getUserTitles,
   getUserTrophiesEarnedForTitle,
 } from "psn-api";
+import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { getServerEnv } from "./igdb.server";
+
+const TROPHIES_SYNC_COOLDOWN_MS = 30_000;
+const trophiesSyncLastRunByUser = new Map<string, number>();
 
 export type YearTrophyEntry = {
   ano: number;
@@ -59,12 +64,29 @@ async function fetchSteamXmlAchievementYears(
       { redirect: "manual" },
     );
 
-    // If it redirects to a friendly name (e.g. /stats/AlienSwarm), follow it with ?xml=1
+    // If it redirects to a friendly name (e.g. /stats/AlienSwarm), follow it safely on steamcommunity.com
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get("location");
       if (!loc) return { status: "broken", years: [] };
-      const redirectUrl = loc.includes("?") ? `${loc}&xml=1` : `${loc}/?xml=1`;
-      const redirRes = await fetch(redirectUrl);
+      const resolvedLoc = loc.startsWith("/")
+        ? `https://steamcommunity.com${loc}`
+        : loc;
+      let parsedRedirect: URL;
+      try {
+        parsedRedirect = new URL(resolvedLoc);
+      } catch {
+        return { status: "broken", years: [] };
+      }
+      if (
+        parsedRedirect.protocol !== "https:" ||
+        parsedRedirect.hostname !== "steamcommunity.com"
+      ) {
+        return { status: "broken", years: [] };
+      }
+      parsedRedirect.searchParams.set("xml", "1");
+      const redirRes = await fetch(parsedRedirect.toString(), {
+        redirect: "error",
+      });
       if (!redirRes.ok) return { status: "broken", years: [] };
       const xml = await redirRes.text();
       if (!xml.includes("<playerstats>")) return { status: "broken", years: [] };
@@ -356,6 +378,7 @@ async function fetchPsnTrophiesByYears(
 }
 
 export const syncAnnualTrophies = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
   .validator(
     (input?: {
       ano?: number;
@@ -364,16 +387,38 @@ export const syncAnnualTrophies = createServerFn({ method: "POST" })
       steamGameNames?: string[];
     }) => {
       const currentYear = new Date().getFullYear();
-      const ano = input?.ano ?? currentYear;
+      const rawAno = Math.floor(Number(input?.ano ?? currentYear));
+      const ano =
+        Number.isFinite(rawAno) && rawAno >= 2005 && rawAno <= currentYear
+          ? rawAno
+          : currentYear;
       const allYears = Boolean(input?.allYears);
-      const startYear = input?.startYear ?? 2015;
+      const rawStartYear = Math.floor(Number(input?.startYear ?? 2015));
+      const startYear =
+        Number.isFinite(rawStartYear) &&
+        rawStartYear >= 2005 &&
+        rawStartYear <= currentYear
+          ? rawStartYear
+          : 2015;
       const steamGameNames = Array.isArray(input?.steamGameNames)
         ? input.steamGameNames
+            .slice(0, 500)
+            .map((name) => String(name ?? "").trim().slice(0, 150))
+            .filter(Boolean)
         : [];
       return { ano, allYears, startYear, steamGameNames };
     },
   )
-  .handler(async ({ data }): Promise<AnnualTrophiesResult> => {
+  .handler(async ({ data, context }): Promise<AnnualTrophiesResult> => {
+    const now = Date.now();
+    const lastRun = trophiesSyncLastRunByUser.get(context.userId) ?? 0;
+    const remainingMs = TROPHIES_SYNC_COOLDOWN_MS - (now - lastRun);
+    if (remainingMs > 0) {
+      const secs = Math.ceil(remainingMs / 1000);
+      throw new Error(`Aguarde ${secs}s antes de sincronizar os troféus novamente.`);
+    }
+    trophiesSyncLastRunByUser.set(context.userId, now);
+
     const currentYear = new Date().getFullYear();
     const targetYears: number[] = [];
 
@@ -385,11 +430,12 @@ export const syncAnnualTrophies = createServerFn({ method: "POST" })
       targetYears.push(data.ano);
     }
 
-    const steamApiKey = process.env["STEAM_API_KEY"];
-    const steamId = process.env["STEAM_ID"];
-    const psnNpsso = process.env["PSN_NPSSO"];
+    const steamApiKey = getServerEnv("STEAM_API_KEY");
+    const steamId = getServerEnv("STEAM_ID");
+    const psnNpsso = getServerEnv("PSN_NPSSO");
 
     if ((!steamApiKey || !steamId) && !psnNpsso) {
+      trophiesSyncLastRunByUser.delete(context.userId);
       throw new Error(
         "Configure STEAM_ID (com STEAM_API_KEY) e/ou PSN_NPSSO no seu arquivo .env para sincronizar os troféus.",
       );

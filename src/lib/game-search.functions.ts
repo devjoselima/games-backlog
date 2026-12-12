@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { igdbQuery, imagemIgdb } from "./igdb.server";
 
 export type GameSuggestion = {
@@ -284,10 +285,24 @@ async function executeHybridIgdbSearch(
   return candidates.slice(0, pageSize);
 }
 
+const VALID_SORT_BY = new Set<CatalogSortBy>([
+  "popularity",
+  "rating",
+  "release",
+  "name",
+]);
+
+function clampCatalogPage(rawPage: unknown): number {
+  const parsed = Math.floor(Number(rawPage ?? 1));
+  if (!Number.isFinite(parsed) || parsed < 1) return 1;
+  return Math.min(50, parsed);
+}
+
 export const searchGames = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
   .validator((input: { termo: string; page?: number }) => ({
     termo: String(input?.termo ?? "").slice(0, 80),
-    page: Math.max(1, Number(input?.page ?? 1)),
+    page: clampCatalogPage(input?.page),
   }))
   .handler(async ({ data }): Promise<GameSuggestion[]> => {
     const termo = data.termo.trim();
@@ -308,12 +323,18 @@ export const searchGames = createServerFn({ method: "GET" })
   });
 
 export const searchCatalogGames = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
   .validator(
-    (input: { termo?: string; sortBy?: CatalogSortBy; page?: number }) => ({
-      termo: String(input?.termo ?? "").trim().slice(0, 80),
-      sortBy: (input?.sortBy ?? "popularity") as CatalogSortBy,
-      page: Math.max(1, Number(input?.page ?? 1)),
-    }),
+    (input: { termo?: string; sortBy?: CatalogSortBy; page?: number }) => {
+      const rawSort = input?.sortBy;
+      const sortBy: CatalogSortBy =
+        rawSort && VALID_SORT_BY.has(rawSort) ? rawSort : "popularity";
+      return {
+        termo: String(input?.termo ?? "").trim().slice(0, 80),
+        sortBy,
+        page: clampCatalogPage(input?.page),
+      };
+    },
   )
   .handler(async ({ data }): Promise<CatalogGame[]> => {
     const { termo, sortBy, page } = data;

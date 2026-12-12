@@ -4,6 +4,7 @@ import {
   exchangeAccessCodeForAuthTokens,
   getUserTitles,
 } from "psn-api";
+import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { getServerEnv, igdbQuery } from "./igdb.server";
 
 export type PsnTrophyBreakdown = {
@@ -613,6 +614,7 @@ async function fetchSteamGameAchievements(
 }
 
 export const getGameModalDetails = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
   .validator(
     (input: {
       nome: string;
@@ -685,8 +687,19 @@ export type BackfillGameResult = {
 };
 
 export const backfillGamesDetails = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
   .validator((input: { games: BackfillGameInput[] }) => ({
-    games: Array.isArray(input?.games) ? input.games.slice(0, 100) : [],
+    games: Array.isArray(input?.games)
+      ? input.games.slice(0, 100).map((g) => ({
+          id: String(g?.id ?? "").slice(0, 64),
+          nome: String(g?.nome ?? "").slice(0, 150),
+          imagem: g?.imagem ? String(g.imagem).slice(0, 300) : null,
+          plataforma: g?.plataforma ? String(g.plataforma).slice(0, 30) : null,
+          status: String(g?.status ?? "").slice(0, 30),
+          needTime: Boolean(g?.needTime),
+          needAchievements: Boolean(g?.needAchievements),
+        }))
+      : [],
   }))
   .handler(async ({ data }): Promise<BackfillGameResult[]> => {
     const results = await Promise.all(
