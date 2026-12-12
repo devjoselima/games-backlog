@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  CalendarDays,
   Home,
   LogOut,
   PanelLeftClose,
@@ -115,6 +116,7 @@ export function AppHeader() {
             {navItem("/", "Dashboard", Home)}
             {logado && navItem("/profile", "Perfil", User)}
             {logado && navItem("/search", "Buscar", Search)}
+            {logado && navItem("/calendar", "Calendário", CalendarDays)}
           </nav>
 
           {logado && (
@@ -215,76 +217,99 @@ export function AppHeader() {
         </div>
       </aside>
 
-      {/* Topbar Compacta apenas para Mobile (< md) */}
+      {/* Topbar Responsiva de 2 Níveis para Mobile (< md) */}
       <header className="sticky top-0 z-30 border-b border-border bg-[#08080C]/95 backdrop-blur-md md:hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+        <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
           <Link
             to="/"
-            className="flex items-center gap-2 font-display text-xs font-extrabold uppercase tracking-wider text-foreground"
+            className="flex min-w-0 items-center gap-2 font-display text-xs font-extrabold uppercase tracking-wider text-foreground"
           >
-            <span className="h-3.5 w-1 rounded-full bg-primary shadow-[0_0_8px_rgba(244,63,94,0.9)]" />
-            <span>Backlog de Games</span>
+            <span className="h-3.5 w-1 shrink-0 rounded-full bg-primary shadow-[0_0_8px_rgba(244,63,94,0.9)]" />
+            <span className="truncate">Backlog de Games</span>
           </Link>
 
-          <nav className="flex items-center gap-1">
+          {logado ? (
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Suspense fallback={<Skeleton className="h-7 w-16 rounded-lg" />}>
+                <LogGameModal>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1.5 text-xs font-bold text-white shadow-[0_0_12px_rgba(244,63,94,0.35)]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Log Game
+                  </button>
+                </LogGameModal>
+              </Suspense>
+              <button
+                type="button"
+                onClick={sair}
+                title="Sair"
+                className="rounded-lg border border-border/70 bg-surface-2/60 p-1.5 text-muted-foreground hover:text-foreground"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : (
             <Link
-              to="/"
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-                path === "/"
-                  ? "bg-primary/15 text-primary"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
+              to="/auth"
+              className="rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white"
             >
-              <Home className="h-3.5 w-3.5" />
-              Dashboard
+              Entrar
             </Link>
-            {logado && (
-              <>
-                <Link
-                  to="/profile"
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-                    path === "/profile"
-                      ? "bg-primary/15 text-primary"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <User className="h-3.5 w-3.5" />
-                  Perfil
-                </Link>
-                <Link
-                  to="/search"
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-                    path === "/search"
-                      ? "bg-primary/15 text-primary"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <Search className="h-3.5 w-3.5" />
-                  Buscar
-                </Link>
-                <Suspense fallback={<Skeleton className="h-7 w-16 rounded-lg" />}>
-                  <LogGameModal>
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1.5 text-xs font-bold text-white"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Log
-                    </button>
-                  </LogGameModal>
-                </Suspense>
-                <button
-                  type="button"
-                  onClick={sair}
-                  title="Sair"
-                  className="rounded-lg p-1.5 text-muted-foreground hover:text-foreground"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                </button>
-              </>
-            )}
-          </nav>
+          )}
         </div>
+
+        <nav className="grid grid-cols-4 gap-1 border-t border-border/60 px-2 py-1.5">
+          <Link
+            to="/"
+            className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+              path === "/"
+                ? "bg-primary/15 text-primary"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <Home className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Início</span>
+          </Link>
+          {logado && (
+            <>
+              <Link
+                to="/profile"
+                className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                  path === "/profile"
+                    ? "bg-primary/15 text-primary"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <User className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Perfil</span>
+              </Link>
+              <Link
+                to="/search"
+                className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                  path === "/search"
+                    ? "bg-primary/15 text-primary"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Search className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Buscar</span>
+              </Link>
+              <Link
+                to="/calendar"
+                className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                  path === "/calendar"
+                    ? "bg-primary/15 text-primary"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <CalendarDays className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Agenda</span>
+              </Link>
+            </>
+          )}
+        </nav>
       </header>
     </>
   );
