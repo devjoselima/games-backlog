@@ -34,6 +34,68 @@ export type Database = {
   }
   public: {
     Tables: {
+      calendario_eventos: {
+        Row: {
+          concluido: boolean
+          created_at: string
+          data_evento: string
+          id: string
+          igdb_id: number | null
+          imagem: string | null
+          is_dlc: boolean
+          jogo_id: string | null
+          nota_lembrete: string | null
+          plataforma: string | null
+          tempo_estimado: number | null
+          tipo: string
+          titulo: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          concluido?: boolean
+          created_at?: string
+          data_evento: string
+          id?: string
+          igdb_id?: number | null
+          imagem?: string | null
+          is_dlc?: boolean
+          jogo_id?: string | null
+          nota_lembrete?: string | null
+          plataforma?: string | null
+          tempo_estimado?: number | null
+          tipo: string
+          titulo: string
+          updated_at?: string
+          user_id?: string
+        }
+        Update: {
+          concluido?: boolean
+          created_at?: string
+          data_evento?: string
+          id?: string
+          igdb_id?: number | null
+          imagem?: string | null
+          is_dlc?: boolean
+          jogo_id?: string | null
+          nota_lembrete?: string | null
+          plataforma?: string | null
+          tempo_estimado?: number | null
+          tipo?: string
+          titulo?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "calendario_eventos_jogo_id_fkey"
+            columns: ["jogo_id"]
+            isOneToOne: false
+            referencedRelation: "jogos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       games: {
         Row: {
           ano_jogado: number | null
