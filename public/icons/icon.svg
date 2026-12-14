@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="glow" cx="30%" cy="20%" r="75%">
+      <stop offset="0%" stop-color="#F43F5E" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#0B0B10" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="pad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FB7185" />
+      <stop offset="100%" stop-color="#E11D48" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#0B0B10" />
+  <rect width="512" height="512" rx="112" fill="url(#glow)" />
+  <rect x="16" y="16" width="480" height="480" rx="96" fill="none" stroke="#1F1F2E" stroke-width="6" />
+  <g transform="translate(96 144)">
+    <rect x="0" y="24" width="320" height="176" rx="88" fill="url(#pad)" />
+    <!-- D-pad -->
+    <rect x="76" y="80" width="24" height="64" rx="8" fill="#FFFFFF" />
+    <rect x="56" y="100" width="64" height="24" rx="8" fill="#FFFFFF" />
+    <!-- Action buttons -->
+    <circle cx="216" cy="128" r="15" fill="#FFFFFF" />
+    <circle cx="250" cy="96" r="15" fill="#FFFFFF" />
+  </g>
+</svg>
