@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Suspense, lazy, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   Trophy,
@@ -29,10 +29,13 @@ import {
   gamesQuery,
   annualTrophiesQuery,
   allAnnualTrophiesQuery,
+  readGamesSnapshot,
+  readTrophiesSnapshot,
   formatRating,
   isCompletedStatus,
   getBacklogQueue,
   getPlayingForQueue,
+  type AnnualTrophies,
   type Game,
 } from "@/lib/games";
 import { syncAnnualTrophies } from "@/lib/trophies.server";
@@ -228,10 +231,26 @@ function Dashboard() {
 
   const targetSyncYear = selectedYear === "All" ? anoAtual : Number(selectedYear);
 
-  const { data: games = [], isLoading, error } = useQuery({
+  const [cachedGames, setCachedGames] = useState<Game[] | null>(null);
+  const [cachedTrophies, setCachedTrophies] = useState<AnnualTrophies[] | null>(null);
+
+  useEffect(() => {
+    setCachedGames(readGamesSnapshot());
+    setCachedTrophies(readTrophiesSnapshot());
+  }, []);
+
+  const {
+    data: fetchedGames,
+    isLoading: isFetchingGamesInitial,
+    error,
+  } = useQuery({
     ...gamesQuery,
     enabled: !!userId,
   });
+
+  const games = fetchedGames ?? cachedGames ?? [];
+  const hasGamesData = fetchedGames !== undefined || cachedGames !== null;
+  const isLoading = !hasGamesData && (userId === undefined || isFetchingGamesInitial);
 
   const backlogQueue = useMemo(() => getBacklogQueue(games), [games]);
   const playingForQueue = useMemo(() => getPlayingForQueue(games), [games]);
@@ -241,16 +260,30 @@ function Dashboard() {
     enabled: !!userId && selectedYear !== "All",
   });
 
-  const { data: allTrophies = [], isLoading: isLoadingAllTrophies } = useQuery({
+  const { data: fetchedAllTrophies, isLoading: isFetchingAllTrophies } = useQuery({
     ...allAnnualTrophiesQuery,
     enabled: !!userId,
   });
 
+  const allTrophies = fetchedAllTrophies ?? cachedTrophies ?? [];
+  const hasAllTrophiesData = fetchedAllTrophies !== undefined || cachedTrophies !== null;
+  const isLoadingAllTrophies =
+    !hasAllTrophiesData && (userId === undefined || isFetchingAllTrophies);
+
+  const cachedYearTrophies = useMemo(() => {
+    if (selectedYear === "All") return null;
+    return allTrophies.find((row) => row.ano === targetSyncYear) ?? null;
+  }, [selectedYear, allTrophies, targetSyncYear]);
+
   const isLoadingTrophies =
-    selectedYear === "All" ? isLoadingAllTrophies : isLoadingYearTrophies;
+    selectedYear === "All"
+      ? isLoadingAllTrophies
+      : !yearTrophies &&
+        !cachedYearTrophies &&
+        (userId === undefined || isLoadingYearTrophies);
 
   const displayedTrophies = useMemo(() => {
-    if (selectedYear !== "All") return yearTrophies ?? null;
+    if (selectedYear !== "All") return yearTrophies ?? cachedYearTrophies ?? null;
     if (!allTrophies.length) return null;
     return allTrophies.reduce(
       (acc, row) => ({
@@ -261,7 +294,7 @@ function Dashboard() {
       }),
       { ano: 0, total: 0, steam: 0, psn: 0 },
     );
-  }, [selectedYear, yearTrophies, allTrophies]);
+  }, [selectedYear, yearTrophies, cachedYearTrophies, allTrophies]);
 
   const trophiesByYear = useMemo(() => {
     return [...allTrophies]

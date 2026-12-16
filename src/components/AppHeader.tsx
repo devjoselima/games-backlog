@@ -12,6 +12,7 @@ import {
   User,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { clearGamesLocalCache } from "@/lib/games";
 import { Skeleton } from "@/components/ui/skeleton";
 
 const LogGameModal = lazy(() =>
@@ -55,6 +56,7 @@ export function AppHeader() {
   async function sair() {
     await queryClient.cancelQueries();
     queryClient.clear();
+    clearGamesLocalCache();
     await supabase.auth.signOut();
     navigate({ to: "/auth", replace: true });
   }

@@ -75,6 +75,60 @@ export function isSameIgdbGame(
 }
 
 const LOCAL_DETAILS_CACHE_KEY = "games_details_cache_v2_hltb";
+const LOCAL_GAMES_SNAPSHOT_KEY = "games_list_snapshot_v1";
+const LOCAL_TROPHIES_SNAPSHOT_KEY = "annual_trophies_snapshot_v1";
+
+export function readGamesSnapshot(): Game[] | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_GAMES_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as Game[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeGamesSnapshot(games: Game[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(LOCAL_GAMES_SNAPSHOT_KEY, JSON.stringify(games));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function readTrophiesSnapshot(): AnnualTrophies[] | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_TROPHIES_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as AnnualTrophies[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeTrophiesSnapshot(trophies: AnnualTrophies[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(LOCAL_TROPHIES_SNAPSHOT_KEY, JSON.stringify(trophies));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearGamesLocalCache(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(LOCAL_GAMES_SNAPSHOT_KEY);
+    window.localStorage.removeItem(LOCAL_TROPHIES_SNAPSHOT_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 type CachedGameDetails = {
   tempo_zerar?: number | null;
@@ -223,7 +277,9 @@ export async function fetchGames(): Promise<Game[]> {
         .order("data_zerado", { ascending: false, nullsFirst: false })
         .order("created_at", { ascending: false });
       if (!fallbackWithoutIgdbId.error) {
-        return mergeWithLocalDetails(fallbackWithoutIgdbId.data ?? []);
+        const merged = mergeWithLocalDetails(fallbackWithoutIgdbId.data ?? []);
+        writeGamesSnapshot(merged);
+        return merged;
       }
       const fallbackWithPlatinum = await supabase
         .from("jogos")
@@ -233,7 +289,9 @@ export async function fetchGames(): Promise<Game[]> {
         .order("data_zerado", { ascending: false, nullsFirst: false })
         .order("created_at", { ascending: false });
       if (!fallbackWithPlatinum.error) {
-        return mergeWithLocalDetails(fallbackWithPlatinum.data ?? []);
+        const merged = mergeWithLocalDetails(fallbackWithPlatinum.data ?? []);
+        writeGamesSnapshot(merged);
+        return merged;
       }
 
       const fallback = await supabase
@@ -244,11 +302,15 @@ export async function fetchGames(): Promise<Game[]> {
         .order("data_zerado", { ascending: false, nullsFirst: false })
         .order("created_at", { ascending: false });
       if (fallback.error) throw fallback.error;
-      return mergeWithLocalDetails(fallback.data ?? []);
+      const merged = mergeWithLocalDetails(fallback.data ?? []);
+      writeGamesSnapshot(merged);
+      return merged;
     }
     throw error;
   }
-  return mergeWithLocalDetails(data ?? []);
+  const merged = mergeWithLocalDetails(data ?? []);
+  writeGamesSnapshot(merged);
+  return merged;
 }
 
 export const gamesQuery = queryOptions({
@@ -316,7 +378,9 @@ export async function fetchAllAnnualTrophies(): Promise<AnnualTrophies[]> {
     .order("ano", { ascending: false });
 
   if (error || !data) return [];
-  return data as AnnualTrophies[];
+  const rows = data as AnnualTrophies[];
+  writeTrophiesSnapshot(rows);
+  return rows;
 }
 
 export const allAnnualTrophiesQuery = queryOptions({
