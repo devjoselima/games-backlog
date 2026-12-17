@@ -23,6 +23,8 @@ export type AnnualTrophiesResult = {
   steam: number;
   psn: number;
   total: number;
+  steamSynced: boolean;
+  psnSynced: boolean;
   yearsData: YearTrophyEntry[];
   warnings: string[];
 };
@@ -444,6 +446,8 @@ export const syncAnnualTrophies = createServerFn({ method: "POST" })
     const warnings: string[] = [];
     let steamByYear: Record<number, number> = {};
     let psnByYear: Record<number, number> = {};
+    let steamSynced = false;
+    let psnSynced = false;
 
     if (steamApiKey && steamId) {
       try {
@@ -453,6 +457,7 @@ export const syncAnnualTrophies = createServerFn({ method: "POST" })
           targetYears,
           data.steamGameNames,
         );
+        steamSynced = true;
       } catch (err: any) {
         warnings.push(`Steam: ${err?.message || "Falha ao buscar conquistas"}`);
       }
@@ -463,6 +468,7 @@ export const syncAnnualTrophies = createServerFn({ method: "POST" })
     if (psnNpsso) {
       try {
         psnByYear = await fetchPsnTrophiesByYears(psnNpsso, targetYears);
+        psnSynced = true;
       } catch (err: any) {
         warnings.push(
           `PSN: Falha ao autenticar na PSN (verifique se o PSN_NPSSO está válido): ${err?.message || ""}`,
@@ -491,6 +497,8 @@ export const syncAnnualTrophies = createServerFn({ method: "POST" })
       steam: totalSteam,
       psn: totalPsn,
       total: totalSteam + totalPsn,
+      steamSynced,
+      psnSynced,
       yearsData,
       warnings,
     };

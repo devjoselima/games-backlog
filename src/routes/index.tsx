@@ -14,8 +14,6 @@ import {
 } from "lucide-react";
 
 import { AppHeader } from "@/components/AppHeader";
-import { EditGameModal } from "@/components/EditGameModal";
-import { BacklogQueueDrawer } from "@/components/BacklogQueueDrawer";
 import { PlatformLogoBadge, PlatformPlatinumBadge } from "@/components/PlatformBadges";
 import { Skeleton, LazyCoverImage } from "@/components/ui/skeleton";
 import {
@@ -43,6 +41,12 @@ import { supabase } from "@/integrations/supabase/client";
 import { useSessaoUsuario } from "@/lib/use-session";
 
 const DashboardCharts = lazy(() => import("@/components/DashboardCharts"));
+const EditGameModal = lazy(() =>
+  import("@/components/EditGameModal").then((m) => ({ default: m.EditGameModal })),
+);
+const BacklogQueueDrawer = lazy(() =>
+  import("@/components/BacklogQueueDrawer").then((m) => ({ default: m.BacklogQueueDrawer })),
+);
 
 const GENRE_TRANSLATIONS: Record<string, string> = {
   "Role-playing (RPG)": "RPG",
@@ -233,6 +237,9 @@ function Dashboard() {
 
   const [cachedGames, setCachedGames] = useState<Game[] | null>(null);
   const [cachedTrophies, setCachedTrophies] = useState<AnnualTrophies[] | null>(null);
+  const [editingGame, setEditingGame] = useState<{ jogo: Game; capa?: string | null } | null>(
+    null,
+  );
 
   useEffect(() => {
     setCachedGames(readGamesSnapshot());
@@ -255,11 +262,6 @@ function Dashboard() {
   const backlogQueue = useMemo(() => getBacklogQueue(games), [games]);
   const playingForQueue = useMemo(() => getPlayingForQueue(games), [games]);
 
-  const { data: yearTrophies, isLoading: isLoadingYearTrophies } = useQuery({
-    ...annualTrophiesQuery(targetSyncYear),
-    enabled: !!userId && selectedYear !== "All",
-  });
-
   const { data: fetchedAllTrophies, isLoading: isFetchingAllTrophies } = useQuery({
     ...allAnnualTrophiesQuery,
     enabled: !!userId,
@@ -275,12 +277,22 @@ function Dashboard() {
     return allTrophies.find((row) => row.ano === targetSyncYear) ?? null;
   }, [selectedYear, allTrophies, targetSyncYear]);
 
+  // Only fall back to single-year metadata query if allAnnualTrophiesQuery finished without this year
+  const { data: yearTrophies, isLoading: isLoadingYearTrophies } = useQuery({
+    ...annualTrophiesQuery(targetSyncYear),
+    enabled:
+      !!userId &&
+      selectedYear !== "All" &&
+      fetchedAllTrophies !== undefined &&
+      !fetchedAllTrophies.some((row) => row.ano === targetSyncYear),
+  });
+
   const isLoadingTrophies =
     selectedYear === "All"
       ? isLoadingAllTrophies
       : !yearTrophies &&
         !cachedYearTrophies &&
-        (userId === undefined || isLoadingYearTrophies);
+        (userId === undefined || isFetchingAllTrophies || isLoadingYearTrophies);
 
   const displayedTrophies = useMemo(() => {
     if (selectedYear !== "All") return yearTrophies ?? cachedYearTrophies ?? null;
@@ -324,7 +336,31 @@ function Dashboard() {
         },
       });
 
-      const rowsToUpsert = (result.yearsData || []).map((entry) => ({
+      if (!result.steamSynced && !result.psnSynced) {
+        return { ...result, isSyncAll, saved: false };
+      }
+
+      const existingByYear = new Map<number, AnnualTrophies>();
+      for (const row of allTrophies) {
+        existingByYear.set(row.ano, row);
+      }
+      if (yearTrophies) {
+        existingByYear.set(yearTrophies.ano, yearTrophies);
+      }
+
+      const mergedYearsData = (result.yearsData || []).map((entry) => {
+        const prev = existingByYear.get(entry.ano);
+        const steam = result.steamSynced ? entry.steam : (prev?.steam ?? 0);
+        const psn = result.psnSynced ? entry.psn : (prev?.psn ?? 0);
+        return {
+          ano: entry.ano,
+          steam,
+          psn,
+          total: steam + psn,
+        };
+      });
+
+      const rowsToUpsert = mergedYearsData.map((entry) => ({
         user_id: userId,
         ano: entry.ano,
         total: entry.total,
@@ -339,7 +375,7 @@ function Dashboard() {
 
         if (upsertError) {
           const metaUpdates: Record<string, any> = {};
-          for (const entry of result.yearsData || []) {
+          for (const entry of mergedYearsData) {
             metaUpdates[`trofeus_${entry.ano}`] = {
               ano: entry.ano,
               total: entry.total,
@@ -352,14 +388,34 @@ function Dashboard() {
         }
       }
 
-      return { ...result, isSyncAll };
+      const mergedSteam = mergedYearsData.reduce((acc, r) => acc + r.steam, 0);
+      const mergedPsn = mergedYearsData.reduce((acc, r) => acc + r.psn, 0);
+
+      return {
+        ...result,
+        steam: mergedSteam,
+        psn: mergedPsn,
+        total: mergedSteam + mergedPsn,
+        yearsData: mergedYearsData,
+        isSyncAll,
+        saved: true,
+      };
     },
     onSuccess: (res) => {
-      queryClient.invalidateQueries({ queryKey: ["annual-trophies"] });
-      const label = res.isSyncAll ? `2015–${anoAtual}` : String(res.ano);
-      toast.success(
-        `Troféus (${label}) sincronizados! Total: ${res.total} (Steam: ${res.steam} · PSN: ${res.psn})`,
-      );
+      if (res.saved) {
+        queryClient.invalidateQueries({ queryKey: ["annual-trophies"] });
+        const label = res.isSyncAll ? `2015–${anoAtual}` : String(res.ano);
+        const keptNote = !res.psnSynced
+          ? " · PSN mantido"
+          : !res.steamSynced
+            ? " · Steam mantido"
+            : "";
+        toast.success(
+          `Troféus (${label}) sincronizados! Total: ${res.total} (Steam: ${res.steam} · PSN: ${res.psn}${keptNote})`,
+        );
+      } else {
+        toast.error("Não foi possível sincronizar os troféus. Os valores anteriores foram mantidos.");
+      }
       if (res.warnings.length > 0) {
         res.warnings.forEach((w) => toast.warning(w));
       }
@@ -874,12 +930,13 @@ function Dashboard() {
                       )
                     : null;
                   return (
-                    <EditGameModal key={j.id} jogo={j} capa={capa}>
-                      <button
-                        type="button"
-                        style={{ animationDelay: `${idx * 55}ms` }}
-                        className="animate-card-enter group relative flex w-full items-center gap-4 overflow-hidden rounded-xl border border-emerald-500/25 bg-gradient-to-br from-[#0F221C] via-surface to-surface p-4 text-left shadow-lg transition-all duration-300 hover:-translate-y-0.5 hover:border-emerald-400/50 hover:shadow-xl cursor-pointer"
-                      >
+                    <button
+                      key={j.id}
+                      type="button"
+                      onClick={() => setEditingGame({ jogo: j, capa })}
+                      style={{ animationDelay: `${idx * 55}ms` }}
+                      className="animate-card-enter group relative flex w-full items-center gap-4 overflow-hidden rounded-xl border border-emerald-500/25 bg-gradient-to-br from-[#0F221C] via-surface to-surface p-4 text-left shadow-lg transition-all duration-300 hover:-translate-y-0.5 hover:border-emerald-400/50 hover:shadow-xl cursor-pointer"
+                    >
                         {capa ? (
                           <img
                             src={capa}
@@ -946,7 +1003,6 @@ function Dashboard() {
                           </div>
                         </div>
                       </button>
-                    </EditGameModal>
                   );
                 })}
               </div>
@@ -1032,12 +1088,29 @@ function Dashboard() {
         </div>
       </main>
 
-      <BacklogQueueDrawer
-        queue={backlogQueue}
-        playing={playingForQueue}
-        allGames={games}
-        onSeePlaying={() => void navigate({ to: "/profile" })}
-      />
+      {editingGame ? (
+        <Suspense fallback={null}>
+          <EditGameModal
+            jogo={editingGame.jogo}
+            capa={editingGame.capa}
+            open={true}
+            onOpenChange={(isOpen) => {
+              if (!isOpen) setEditingGame(null);
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      {backlogQueue.length > 0 || playingForQueue.length > 0 ? (
+        <Suspense fallback={null}>
+          <BacklogQueueDrawer
+            queue={backlogQueue}
+            playing={playingForQueue}
+            allGames={games}
+            onSeePlaying={() => void navigate({ to: "/profile" })}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }
