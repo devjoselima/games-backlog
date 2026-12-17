@@ -1,17 +1,23 @@
-const CACHE_NAME = "games-backlog-v2";
+const CACHE_NAME = "games-backlog-v3";
 const PRECACHE_URLS = [
+  "/",
   "/manifest.webmanifest",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/icon-512-maskable.png",
 ];
-const NAVIGATION_TIMEOUT_MS = 1500;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_URLS))
+      .then((cache) =>
+        Promise.allSettled(
+          PRECACHE_URLS.map((url) =>
+            cache.add(new Request(url, { cache: "reload" })).catch(() => undefined),
+          ),
+        ),
+      )
       .then(() => self.skipWaiting()),
   );
 });
@@ -40,7 +46,7 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(request.url);
 
-  // Cache Google Fonts so render-blocking font stylesheets don't delay Android splash screen
+  // Cache Google Fonts with stale-while-revalidate so fonts never block mobile startup
   if (url.origin === "https://fonts.googleapis.com" || url.origin === "https://fonts.gstatic.com") {
     event.respondWith(
       caches.match(request).then((cached) => {
@@ -72,28 +78,29 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Network-first with fast timeout fallback to cached app shell on slow mobile/cold starts
+  // Stale-while-revalidate for navigations: open cached app shell in ~0ms on mobile
+  // while refreshing the HTML in the background for the next visit
   if (request.mode === "navigate") {
     event.respondWith(
       (async () => {
         const cache = await caches.open(CACHE_NAME);
-        const cached = await cache.match(request);
+        const cached = (await cache.match(request)) || (await cache.match("/"));
 
         const networkPromise = fetch(request)
           .then((response) => {
             if (response.ok) {
               cache.put(request, response.clone());
+              if (url.pathname === "/") {
+                cache.put("/", response.clone());
+              }
             }
             return response;
           })
           .catch(() => null);
 
         if (cached) {
-          const timeoutPromise = new Promise((resolve) =>
-            setTimeout(() => resolve(cached), NAVIGATION_TIMEOUT_MS),
-          );
-          const winner = await Promise.race([networkPromise, timeoutPromise]);
-          return winner || cached;
+          event.waitUntil(networkPromise);
+          return cached;
         }
 
         const networkRes = await networkPromise;
@@ -103,7 +110,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Cache-first for static build assets and PWA icons
+  // Cache-first for static hashed build assets and PWA icons
   if (
     url.pathname.startsWith("/assets/") ||
     url.pathname.startsWith("/icons/") ||
