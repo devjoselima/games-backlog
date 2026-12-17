@@ -252,65 +252,73 @@ export const GENERO_OPCOES = [
   "Outros",
 ] as const;
 
+const GAMES_SELECT_TIERS: readonly string[] = [
+  "id, igdb_id, nome, genero, plataforma, status, ano_jogado, data_zerado, data_platinado, nota, horas_jogadas, ordem, fila_posicao, created_at, imagem, tempo_zerar, tempo_platinar, trofeus_obtidos, trofeus_totais, trofeus_psn",
+  "id, nome, genero, plataforma, status, ano_jogado, data_zerado, data_platinado, nota, horas_jogadas, ordem, fila_posicao, created_at, imagem, tempo_zerar, tempo_platinar, trofeus_obtidos, trofeus_totais, trofeus_psn",
+  "id, nome, genero, plataforma, status, ano_jogado, data_zerado, data_platinado, nota, horas_jogadas, ordem, created_at, imagem",
+  "id, nome, genero, plataforma, status, ano_jogado, data_zerado, nota, horas_jogadas, ordem, created_at, imagem",
+];
+
+const GAMES_SELECT_TIER_KEY = "games_select_tier_v1";
+let cachedSelectTier: number | null = null;
+
+function getInitialSelectTier(): number {
+  if (cachedSelectTier !== null) return cachedSelectTier;
+  if (typeof window === "undefined") return 0;
+  try {
+    const raw = window.localStorage.getItem(GAMES_SELECT_TIER_KEY);
+    const parsed = raw !== null ? Number(raw) : 0;
+    if (Number.isInteger(parsed) && parsed >= 0 && parsed < GAMES_SELECT_TIERS.length) {
+      cachedSelectTier = parsed;
+      return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return 0;
+}
+
+function saveSelectTier(tier: number): void {
+  cachedSelectTier = tier;
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(GAMES_SELECT_TIER_KEY, String(tier));
+  } catch {
+    // ignore
+  }
+}
+
 export async function fetchGames(): Promise<Game[]> {
-  const { data, error } = await supabase
-    .from("jogos")
-    .select(
-      "id, igdb_id, nome, genero, plataforma, status, ano_jogado, data_zerado, data_platinado, nota, horas_jogadas, ordem, fila_posicao, created_at, imagem, tempo_zerar, tempo_platinar, trofeus_obtidos, trofeus_totais, trofeus_psn",
-    )
-    .order("data_zerado", { ascending: false, nullsFirst: false })
-    .order("created_at", { ascending: false });
-  if (error) {
-    if (
+  const startTier = getInitialSelectTier();
+
+  for (let tier = startTier; tier < GAMES_SELECT_TIERS.length; tier++) {
+    const { data, error } = await supabase
+      .from("jogos")
+      .select(GAMES_SELECT_TIERS[tier])
+      .order("data_zerado", { ascending: false, nullsFirst: false })
+      .order("created_at", { ascending: false });
+
+    if (!error) {
+      if (tier !== startTier) saveSelectTier(tier);
+      const merged = mergeWithLocalDetails(data ?? []);
+      writeGamesSnapshot(merged);
+      return merged;
+    }
+
+    const isMissingColumn =
       error.message?.includes("igdb_id") ||
       error.message?.includes("tempo_zerar") ||
       error.message?.includes("fila_posicao") ||
       error.message?.includes("trofeus_") ||
       error.message?.includes("data_platinado") ||
-      (error as any).code === "42703"
-    ) {
-      const fallbackWithoutIgdbId = await supabase
-        .from("jogos")
-        .select(
-          "id, nome, genero, plataforma, status, ano_jogado, data_zerado, data_platinado, nota, horas_jogadas, ordem, fila_posicao, created_at, imagem, tempo_zerar, tempo_platinar, trofeus_obtidos, trofeus_totais, trofeus_psn",
-        )
-        .order("data_zerado", { ascending: false, nullsFirst: false })
-        .order("created_at", { ascending: false });
-      if (!fallbackWithoutIgdbId.error) {
-        const merged = mergeWithLocalDetails(fallbackWithoutIgdbId.data ?? []);
-        writeGamesSnapshot(merged);
-        return merged;
-      }
-      const fallbackWithPlatinum = await supabase
-        .from("jogos")
-        .select(
-          "id, nome, genero, plataforma, status, ano_jogado, data_zerado, data_platinado, nota, horas_jogadas, ordem, created_at, imagem",
-        )
-        .order("data_zerado", { ascending: false, nullsFirst: false })
-        .order("created_at", { ascending: false });
-      if (!fallbackWithPlatinum.error) {
-        const merged = mergeWithLocalDetails(fallbackWithPlatinum.data ?? []);
-        writeGamesSnapshot(merged);
-        return merged;
-      }
+      (error as any).code === "42703";
 
-      const fallback = await supabase
-        .from("jogos")
-        .select(
-          "id, nome, genero, plataforma, status, ano_jogado, data_zerado, nota, horas_jogadas, ordem, created_at, imagem",
-        )
-        .order("data_zerado", { ascending: false, nullsFirst: false })
-        .order("created_at", { ascending: false });
-      if (fallback.error) throw fallback.error;
-      const merged = mergeWithLocalDetails(fallback.data ?? []);
-      writeGamesSnapshot(merged);
-      return merged;
+    if (!isMissingColumn || tier === GAMES_SELECT_TIERS.length - 1) {
+      throw error;
     }
-    throw error;
   }
-  const merged = mergeWithLocalDetails(data ?? []);
-  writeGamesSnapshot(merged);
-  return merged;
+
+  return [];
 }
 
 export const gamesQuery = queryOptions({
