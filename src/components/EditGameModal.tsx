@@ -45,9 +45,26 @@ function getHighResCover(url?: string | null): string | null {
   );
 }
 
-export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: string | null; children: React.ReactNode }) {
+export function EditGameModal({
+  jogo,
+  capa,
+  children,
+  open: controlledOpen,
+  onOpenChange: controlledOnOpenChange,
+}: {
+  jogo: Game;
+  capa?: string | null;
+  children?: React.ReactNode;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}) {
   const highResCapa = getHighResCover(capa ?? jogo.imagem);
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
+  const setOpen = (next: boolean) => {
+    if (controlledOnOpenChange) controlledOnOpenChange(next);
+    if (controlledOpen === undefined) setInternalOpen(next);
+  };
   const [form, setForm] = useState({
     plataforma: jogo.plataforma || "",
     status: jogo.status || "Zerado",
@@ -326,7 +343,7 @@ export function EditGameModal({ jogo, capa, children }: { jogo: Game; capa?: str
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>{children}</DialogTrigger>
+      {children ? <DialogTrigger asChild>{children}</DialogTrigger> : null}
       <DialogContent className="sm:max-w-[540px] bg-background p-6 gap-0 border-border">
         <form
           className="flex flex-col gap-4 w-full"
