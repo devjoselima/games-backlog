@@ -74,57 +74,22 @@ export function isSameIgdbGame(
   return false;
 }
 
-const LOCAL_DETAILS_CACHE_KEY = "games_details_cache_v2_hltb";
-const LOCAL_GAMES_SNAPSHOT_KEY = "games_list_snapshot_v1";
-const LOCAL_TROPHIES_SNAPSHOT_KEY = "annual_trophies_snapshot_v1";
+const LEGACY_LOCAL_CACHE_KEYS = [
+  "games_details_cache_v2_hltb",
+  "games_list_snapshot_v1",
+  "annual_trophies_snapshot_v1",
+  "games_select_tier_v1",
+] as const;
 
-export function readGamesSnapshot(): Game[] | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(LOCAL_GAMES_SNAPSHOT_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as Game[]) : null;
-  } catch {
-    return null;
-  }
-}
-
-export function writeGamesSnapshot(games: Game[]): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(LOCAL_GAMES_SNAPSHOT_KEY, JSON.stringify(games));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-export function readTrophiesSnapshot(): AnnualTrophies[] | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(LOCAL_TROPHIES_SNAPSHOT_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as AnnualTrophies[]) : null;
-  } catch {
-    return null;
-  }
-}
-
-export function writeTrophiesSnapshot(trophies: AnnualTrophies[]): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(LOCAL_TROPHIES_SNAPSHOT_KEY, JSON.stringify(trophies));
-  } catch {
-    // ignore storage quota errors
-  }
-}
+let legacyCachesCleared = false;
 
 export function clearGamesLocalCache(): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.removeItem(LOCAL_GAMES_SNAPSHOT_KEY);
-    window.localStorage.removeItem(LOCAL_TROPHIES_SNAPSHOT_KEY);
+    for (const key of LEGACY_LOCAL_CACHE_KEYS) {
+      window.localStorage.removeItem(key);
+    }
+    legacyCachesCleared = true;
   } catch {
     // ignore
   }
@@ -138,55 +103,29 @@ type CachedGameDetails = {
   trofeus_psn?: PsnTrophyBreakdown | null;
 };
 
-function readLocalDetailsCache(): Record<string, CachedGameDetails> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = window.localStorage.getItem(LOCAL_DETAILS_CACHE_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
-
-export function writeLocalDetailsCache(gameId: string, patch: CachedGameDetails) {
-  if (typeof window === "undefined") return;
-  try {
-    const current = readLocalDetailsCache();
-    current[gameId] = { ...(current[gameId] || {}), ...patch };
-    window.localStorage.setItem(LOCAL_DETAILS_CACHE_KEY, JSON.stringify(current));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-function mergeWithLocalDetails(rows: any[]): Game[] {
-  const cache = readLocalDetailsCache();
-  return rows.map((g: any) => {
-    const local = cache[g.id];
-    return {
-      ...g,
-      data_platinado: g.data_platinado ?? null,
-      fila_posicao: g.fila_posicao ?? null,
-      tempo_zerar: g.tempo_zerar ?? local?.tempo_zerar ?? null,
-      tempo_platinar: g.tempo_platinar ?? local?.tempo_platinar ?? null,
-      trofeus_obtidos: g.trofeus_obtidos ?? local?.trofeus_obtidos ?? null,
-      trofeus_totais: g.trofeus_totais ?? local?.trofeus_totais ?? null,
-      trofeus_psn: g.trofeus_psn ?? local?.trofeus_psn ?? null,
-    } as Game;
-  });
+function normalizeGameRows(rows: any[]): Game[] {
+  return rows.map((g: any) => ({
+    ...g,
+    data_platinado: g.data_platinado ?? null,
+    fila_posicao: g.fila_posicao ?? null,
+    tempo_zerar: g.tempo_zerar ?? null,
+    tempo_platinar: g.tempo_platinar ?? null,
+    trofeus_obtidos: g.trofeus_obtidos ?? null,
+    trofeus_totais: g.trofeus_totais ?? null,
+    trofeus_psn: g.trofeus_psn ?? null,
+  })) as Game[];
 }
 
 export async function saveGameDetailsToDb(
   gameId: string,
   patch: CachedGameDetails,
 ): Promise<void> {
-  writeLocalDetailsCache(gameId, patch);
   const { error } = await supabase
     .from("jogos")
     .update(patch as any)
     .eq("id", gameId);
   if (error) {
-    // Column might not be migrated on remote DB yet; local cache already holds the data
+    console.warn("[games] Failed to persist game details:", error.message);
   }
 }
 
@@ -259,39 +198,14 @@ const GAMES_SELECT_TIERS: readonly string[] = [
   "id, nome, genero, plataforma, status, ano_jogado, data_zerado, nota, horas_jogadas, ordem, created_at, imagem",
 ];
 
-const GAMES_SELECT_TIER_KEY = "games_select_tier_v1";
-let cachedSelectTier: number | null = null;
-
-function getInitialSelectTier(): number {
-  if (cachedSelectTier !== null) return cachedSelectTier;
-  if (typeof window === "undefined") return 0;
-  try {
-    const raw = window.localStorage.getItem(GAMES_SELECT_TIER_KEY);
-    const parsed = raw !== null ? Number(raw) : 0;
-    if (Number.isInteger(parsed) && parsed >= 0 && parsed < GAMES_SELECT_TIERS.length) {
-      cachedSelectTier = parsed;
-      return parsed;
-    }
-  } catch {
-    // ignore
-  }
-  return 0;
-}
-
-function saveSelectTier(tier: number): void {
-  cachedSelectTier = tier;
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(GAMES_SELECT_TIER_KEY, String(tier));
-  } catch {
-    // ignore
-  }
-}
+let sessionSelectTier = 0;
 
 export async function fetchGames(): Promise<Game[]> {
-  const startTier = getInitialSelectTier();
+  if (!legacyCachesCleared) {
+    clearGamesLocalCache();
+  }
 
-  for (let tier = startTier; tier < GAMES_SELECT_TIERS.length; tier++) {
+  for (let tier = sessionSelectTier; tier < GAMES_SELECT_TIERS.length; tier++) {
     const { data, error } = await supabase
       .from("jogos")
       .select(GAMES_SELECT_TIERS[tier])
@@ -299,10 +213,8 @@ export async function fetchGames(): Promise<Game[]> {
       .order("created_at", { ascending: false });
 
     if (!error) {
-      if (tier !== startTier) saveSelectTier(tier);
-      const merged = mergeWithLocalDetails(data ?? []);
-      writeGamesSnapshot(merged);
-      return merged;
+      sessionSelectTier = tier;
+      return normalizeGameRows(data ?? []);
     }
 
     const isMissingColumn =
@@ -324,7 +236,7 @@ export async function fetchGames(): Promise<Game[]> {
 export const gamesQuery = queryOptions({
   queryKey: ["games"],
   queryFn: fetchGames,
-  staleTime: 5 * 60 * 1000,
+  staleTime: 0,
 });
 
 export function formatRating(nota: number | null) {
@@ -371,7 +283,7 @@ export const annualTrophiesQuery = (ano: number) =>
   queryOptions({
     queryKey: ["annual-trophies", ano],
     queryFn: () => fetchAnnualTrophies(ano),
-    staleTime: 5 * 60 * 1000,
+    staleTime: 0,
   });
 
 export async function fetchAllAnnualTrophies(): Promise<AnnualTrophies[]> {
@@ -386,15 +298,13 @@ export async function fetchAllAnnualTrophies(): Promise<AnnualTrophies[]> {
     .order("ano", { ascending: false });
 
   if (error || !data) return [];
-  const rows = data as AnnualTrophies[];
-  writeTrophiesSnapshot(rows);
-  return rows;
+  return data as AnnualTrophies[];
 }
 
 export const allAnnualTrophiesQuery = queryOptions({
   queryKey: ["annual-trophies", "all"],
   queryFn: fetchAllAnnualTrophies,
-  staleTime: 5 * 60 * 1000,
+  staleTime: 0,
 });
 
 export function formatEstimate(hours: number | null | undefined): string {

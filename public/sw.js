@@ -1,6 +1,5 @@
-const CACHE_NAME = "games-backlog-v3";
+const CACHE_NAME = "games-backlog-v4";
 const PRECACHE_URLS = [
-  "/",
   "/manifest.webmanifest",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
@@ -78,44 +77,32 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Stale-while-revalidate for navigations: open cached app shell in ~0ms on mobile
-  // while refreshing the HTML in the background for the next visit
+  // Network-first for navigations: always load the latest app shell/HTML when online,
+  // falling back to cache or offline page only when the network is unavailable
   if (request.mode === "navigate") {
     event.respondWith(
       (async () => {
         const cache = await caches.open(CACHE_NAME);
-        const cached = (await cache.match(request)) || (await cache.match("/"));
-
-        const networkPromise = fetch(request)
-          .then((response) => {
-            if (response.ok) {
-              cache.put(request, response.clone());
-              if (url.pathname === "/") {
-                cache.put("/", response.clone());
-              }
+        try {
+          const networkRes = await fetch(request);
+          if (networkRes.ok) {
+            cache.put(request, networkRes.clone());
+            if (url.pathname === "/") {
+              cache.put("/", networkRes.clone());
             }
-            return response;
-          })
-          .catch(() => null);
-
-        if (cached) {
-          event.waitUntil(networkPromise);
-          return cached;
+          }
+          return networkRes;
+        } catch {
+          const cached = (await cache.match(request)) || (await cache.match("/"));
+          return cached || offlineHtmlResponse();
         }
-
-        const networkRes = await networkPromise;
-        return networkRes || offlineHtmlResponse();
       })(),
     );
     return;
   }
 
-  // Cache-first for static hashed build assets and PWA icons
-  if (
-    url.pathname.startsWith("/assets/") ||
-    url.pathname.startsWith("/icons/") ||
-    url.pathname === "/manifest.webmanifest"
-  ) {
+  // Cache-first for immutable hashed build assets
+  if (url.pathname.startsWith("/assets/")) {
     event.respondWith(
       caches.match(request).then((cached) => {
         if (cached) return cached;
@@ -126,6 +113,28 @@ self.addEventListener("fetch", (event) => {
           }
           return response;
         });
+      }),
+    );
+    return;
+  }
+
+  // Stale-while-revalidate for PWA icons and manifest so updates propagate
+  if (
+    url.pathname.startsWith("/icons/") ||
+    url.pathname === "/manifest.webmanifest"
+  ) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        const networkFetch = fetch(request)
+          .then((response) => {
+            if (response.ok) {
+              const copy = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            }
+            return response;
+          })
+          .catch(() => cached);
+        return cached || networkFetch;
       }),
     );
   }

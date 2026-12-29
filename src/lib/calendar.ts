@@ -69,7 +69,7 @@ export async function fetchCalendarEvents(): Promise<CalendarEvent[]> {
 export const calendarEventsQuery = queryOptions({
   queryKey: ["calendar-events"],
   queryFn: fetchCalendarEvents,
-  staleTime: 5 * 60 * 1000,
+  staleTime: 0,
 });
 
 export async function createCalendarEvent(
