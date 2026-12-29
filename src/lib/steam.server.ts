@@ -134,57 +134,107 @@ export const syncSteamLibrary = createServerFn({ method: "POST" })
     const steamGames = ownedData?.response?.games || [];
     if (steamGames.length === 0) return [];
 
-    const updates: SyncResult[] = [];
+    // Resolve os matches localmente primeiro e depois busca conquistas em lotes paralelos (I3)
+    const matchedEntries: Array<{
+      localGame: (typeof localGames)[number];
+      match: { appid: number; name: string; playtime_forever: number };
+    }> = [];
 
     for (const localGame of localGames) {
       const candidates = steamGames
         .filter((sg: any) => sg.name && scoreMatch(localGame.nome, sg.name) > 0)
-        .sort((a: any, b: any) => scoreMatch(localGame.nome, b.name) - scoreMatch(localGame.nome, a.name));
-      const match = candidates[0];
-      if (!match) continue;
-
-      const horasJogadas = Math.floor(match.playtime_forever / 60);
-      let novoStatus = localGame.status;
-      let trofeusObtidos: number | null = localGame.trofeus_obtidos ?? null;
-      let trofeusTotais: number | null = localGame.trofeus_totais ?? null;
-
-      try {
-        const achRes = await fetch(
-          `https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v0001/?appid=${match.appid}&key=${encodeURIComponent(apiKey)}&steamid=${encodeURIComponent(steamId)}`
+        .sort(
+          (a: any, b: any) =>
+            scoreMatch(localGame.nome, b.name) -
+            scoreMatch(localGame.nome, a.name),
         );
-        if (achRes.ok) {
-          const achData = await achRes.json();
-          const achievements = achData?.playerstats?.achievements || [];
-          if (achievements.length > 0) {
-            const unlocked = achievements.filter((a: any) => a.achieved === 1).length;
-            trofeusObtidos = unlocked;
-            trofeusTotais = achievements.length;
-            if (unlocked === achievements.length && novoStatus !== "Platinado") {
-              novoStatus = "Platinado";
+      const match = candidates[0];
+      if (match) {
+        matchedEntries.push({ localGame, match });
+      }
+    }
+
+    const updates: SyncResult[] = [];
+    const batchSize = 6;
+
+    for (let i = 0; i < matchedEntries.length; i += batchSize) {
+      const batch = matchedEntries.slice(i, i + batchSize);
+      const batchResults = await Promise.all(
+        batch.map(async ({ localGame, match }): Promise<SyncResult | null> => {
+          const horasJogadas = Math.floor(match.playtime_forever / 60);
+          let novoStatus = localGame.status;
+          let trofeusObtidos: number | null = localGame.trofeus_obtidos ?? null;
+          let trofeusTotais: number | null = localGame.trofeus_totais ?? null;
+
+          try {
+            let achRes: Response | null = null;
+            for (let attempt = 0; attempt <= 1; attempt++) {
+              try {
+                const res = await fetch(
+                  `https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v0001/?appid=${match.appid}&key=${encodeURIComponent(apiKey)}&steamid=${encodeURIComponent(steamId)}`,
+                  { signal: AbortSignal.timeout(8000) },
+                );
+                if (
+                  (res.status === 429 || res.status >= 500) &&
+                  attempt === 0
+                ) {
+                  await new Promise((r) => setTimeout(r, 500));
+                  continue;
+                }
+                achRes = res;
+                break;
+              } catch {
+                if (attempt === 0) {
+                  await new Promise((r) => setTimeout(r, 500));
+                }
+              }
             }
+
+            if (achRes && achRes.ok) {
+              const achData = await achRes.json();
+              const achievements = achData?.playerstats?.achievements || [];
+              if (achievements.length > 0) {
+                const unlocked = achievements.filter(
+                  (a: any) => a.achieved === 1,
+                ).length;
+                trofeusObtidos = unlocked;
+                trofeusTotais = achievements.length;
+                if (
+                  unlocked === achievements.length &&
+                  novoStatus !== "Platinado"
+                ) {
+                  novoStatus = "Platinado";
+                }
+              }
+            }
+          } catch {
+            // ignore individual game achievement fetch errors
           }
-        }
-      } catch (e) {
-      }
 
-      // Skip if nothing changed
-      if (
-        horasJogadas === localGame.horas_jogadas &&
-        novoStatus === localGame.status &&
-        trofeusObtidos === (localGame.trofeus_obtidos ?? null) &&
-        trofeusTotais === (localGame.trofeus_totais ?? null)
-      ) {
-        continue;
-      }
+          // Skip if nothing changed
+          if (
+            horasJogadas === localGame.horas_jogadas &&
+            novoStatus === localGame.status &&
+            trofeusObtidos === (localGame.trofeus_obtidos ?? null) &&
+            trofeusTotais === (localGame.trofeus_totais ?? null)
+          ) {
+            return null;
+          }
 
-      updates.push({
-        id: localGame.id,
-        horas_jogadas: horasJogadas,
-        status: novoStatus,
-        steamName: match.name,
-        trofeus_obtidos: trofeusObtidos,
-        trofeus_totais: trofeusTotais,
-      });
+          return {
+            id: localGame.id,
+            horas_jogadas: horasJogadas,
+            status: novoStatus,
+            steamName: match.name,
+            trofeus_obtidos: trofeusObtidos,
+            trofeus_totais: trofeusTotais,
+          };
+        }),
+      );
+
+      for (const item of batchResults) {
+        if (item) updates.push(item);
+      }
     }
 
     return updates;

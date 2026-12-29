@@ -1,12 +1,16 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
+import { formatDistanceToNow } from "date-fns";
+import { ptBR } from "date-fns/locale";
 import { toast } from "sonner";
 import {
   Trophy,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Award,
+  History,
   RefreshCw,
   Gamepad2,
   Sparkles,
@@ -14,8 +18,18 @@ import {
 } from "lucide-react";
 
 import { AppHeader } from "@/components/AppHeader";
-import { PlatformLogoBadge, PlatformPlatinumBadge } from "@/components/PlatformBadges";
+import {
+  PlatformLogoBadge,
+  PlatformPlatinumBadge,
+  PlayStationIcon,
+  SteamIcon,
+} from "@/components/PlatformBadges";
 import { Skeleton, LazyCoverImage } from "@/components/ui/skeleton";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -27,8 +41,6 @@ import {
   gamesQuery,
   annualTrophiesQuery,
   allAnnualTrophiesQuery,
-  readGamesSnapshot,
-  readTrophiesSnapshot,
   formatRating,
   isCompletedStatus,
   getBacklogQueue,
@@ -36,7 +48,7 @@ import {
   type AnnualTrophies,
   type Game,
 } from "@/lib/games";
-import { syncAnnualTrophies } from "@/lib/trophies.server";
+import { syncAnnualTrophies, type SyncPlatform } from "@/lib/trophies.server";
 import { supabase } from "@/integrations/supabase/client";
 import { useSessaoUsuario } from "@/lib/use-session";
 
@@ -235,16 +247,11 @@ function Dashboard() {
 
   const targetSyncYear = selectedYear === "All" ? anoAtual : Number(selectedYear);
 
-  const [cachedGames, setCachedGames] = useState<Game[] | null>(null);
-  const [cachedTrophies, setCachedTrophies] = useState<AnnualTrophies[] | null>(null);
+  const [syncMenuOpen, setSyncMenuOpen] = useState(false);
+  const [activeSyncLabel, setActiveSyncLabel] = useState("Sincronizando…");
   const [editingGame, setEditingGame] = useState<{ jogo: Game; capa?: string | null } | null>(
     null,
   );
-
-  useEffect(() => {
-    setCachedGames(readGamesSnapshot());
-    setCachedTrophies(readTrophiesSnapshot());
-  }, []);
 
   const {
     data: fetchedGames,
@@ -255,9 +262,8 @@ function Dashboard() {
     enabled: !!userId,
   });
 
-  const games = fetchedGames ?? cachedGames ?? [];
-  const hasGamesData = fetchedGames !== undefined || cachedGames !== null;
-  const isLoading = !hasGamesData && (userId === undefined || isFetchingGamesInitial);
+  const games = fetchedGames ?? [];
+  const isLoading = userId === undefined || (!!userId && isFetchingGamesInitial);
 
   const backlogQueue = useMemo(() => getBacklogQueue(games), [games]);
   const playingForQueue = useMemo(() => getPlayingForQueue(games), [games]);
@@ -267,10 +273,8 @@ function Dashboard() {
     enabled: !!userId,
   });
 
-  const allTrophies = fetchedAllTrophies ?? cachedTrophies ?? [];
-  const hasAllTrophiesData = fetchedAllTrophies !== undefined || cachedTrophies !== null;
-  const isLoadingAllTrophies =
-    !hasAllTrophiesData && (userId === undefined || isFetchingAllTrophies);
+  const allTrophies = fetchedAllTrophies ?? [];
+  const isLoadingAllTrophies = userId === undefined || (!!userId && isFetchingAllTrophies);
 
   const cachedYearTrophies = useMemo(() => {
     if (selectedYear === "All") return null;
@@ -294,19 +298,43 @@ function Dashboard() {
         !cachedYearTrophies &&
         (userId === undefined || isFetchingAllTrophies || isLoadingYearTrophies);
 
+  // Fonte única de verdade: prioriza `allTrophies` (que é sempre atualizado) para evitar divergência Card vs Gráfico
   const displayedTrophies = useMemo(() => {
-    if (selectedYear !== "All") return yearTrophies ?? cachedYearTrophies ?? null;
+    if (selectedYear !== "All") return cachedYearTrophies ?? yearTrophies ?? null;
     if (!allTrophies.length) return null;
-    return allTrophies.reduce(
-      (acc, row) => ({
-        ano: 0,
-        total: acc.total + (row.total || 0),
-        steam: acc.steam + (row.steam || 0),
-        psn: acc.psn + (row.psn || 0),
-      }),
-      { ano: 0, total: 0, steam: 0, psn: 0 },
+    let latestUpdatedAt: string | undefined;
+    const sum = allTrophies.reduce(
+      (acc, row) => {
+        if (
+          row.updated_at &&
+          (!latestUpdatedAt || row.updated_at > latestUpdatedAt)
+        ) {
+          latestUpdatedAt = row.updated_at;
+        }
+        return {
+          ano: 0,
+          total: acc.total + (row.total || 0),
+          steam: acc.steam + (row.steam || 0),
+          psn: acc.psn + (row.psn || 0),
+          updated_at: latestUpdatedAt,
+        };
+      },
+      { ano: 0, total: 0, steam: 0, psn: 0, updated_at: undefined as string | undefined },
     );
+    return sum;
   }, [selectedYear, yearTrophies, cachedYearTrophies, allTrophies]);
+
+  const lastSyncText = useMemo(() => {
+    const iso = displayedTrophies?.updated_at;
+    if (!iso) return null;
+    try {
+      const date = new Date(iso);
+      if (Number.isNaN(date.getTime())) return null;
+      return `Atualizado ${formatDistanceToNow(date, { addSuffix: true, locale: ptBR })}`;
+    } catch {
+      return null;
+    }
+  }, [displayedTrophies?.updated_at]);
 
   const trophiesByYear = useMemo(() => {
     return [...allTrophies]
@@ -319,10 +347,58 @@ function Dashboard() {
       }));
   }, [allTrophies]);
 
+  type SyncRequestOptions = {
+    platforms?: SyncPlatform[];
+    forceFullHistory?: boolean;
+  };
+
   const syncTrophiesMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (opts?: SyncRequestOptions) => {
       if (!userId) throw new Error("Sessão expirada.");
-      const isSyncAll = selectedYear === "All";
+      const platforms: SyncPlatform[] =
+        opts?.platforms && opts.platforms.length > 0
+          ? opts.platforms
+          : ["steam", "psn"];
+      const forceFullHistory = Boolean(opts?.forceFullHistory);
+      const isSyncAll = forceFullHistory || selectedYear === "All";
+
+      const existingByYear = new Map<number, AnnualTrophies>();
+      for (const row of allTrophies) {
+        existingByYear.set(row.ano, row);
+      }
+      if (yearTrophies && !existingByYear.has(yearTrophies.ano)) {
+        existingByYear.set(yearTrophies.ano, yearTrophies);
+      }
+
+      // I2: No modo "Todos os anos" (sem forceFullHistory), sincroniza apenas anos faltantes + ano atual
+      let targetYears: number[] | undefined;
+      if (forceFullHistory) {
+        targetYears = undefined;
+      } else if (selectedYear === "All") {
+        const incrementalYears: number[] = [];
+        for (let y = 2015; y <= anoAtual; y++) {
+          if (y === anoAtual || !existingByYear.has(y)) {
+            incrementalYears.push(y);
+          }
+        }
+        targetYears = incrementalYears.length > 0 ? incrementalYears : [anoAtual];
+      } else {
+        targetYears = [targetSyncYear];
+      }
+
+      const platformTag =
+        platforms.length === 1
+          ? platforms[0] === "steam"
+            ? "Steam"
+            : "PSN"
+          : "Steam & PSN";
+
+      setActiveSyncLabel(
+        platforms.length === 1
+          ? `Sync ${platformTag}…`
+          : "Sincronizando…",
+      );
+
       const steamGameNames = games
         .filter((g) => g.plataforma === "Steam")
         .map((g) => g.nome);
@@ -330,26 +406,38 @@ function Dashboard() {
       const result = await syncAnnualTrophies({
         data: {
           ano: targetSyncYear,
-          allYears: isSyncAll,
+          allYears: forceFullHistory,
           startYear: 2015,
+          years: targetYears,
+          platforms,
           steamGameNames,
         },
       });
 
       if (!result.steamSynced && !result.psnSynced) {
-        return { ...result, isSyncAll, saved: false };
+        return {
+          ...result,
+          updatedAt: undefined as string | undefined,
+          isSyncAll,
+          forceFullHistory,
+          platforms,
+          deltaTotal: 0,
+          deltaSteam: 0,
+          deltaPsn: 0,
+          saved: false as const,
+        };
       }
 
-      const existingByYear = new Map<number, AnnualTrophies>();
-      for (const row of allTrophies) {
-        existingByYear.set(row.ano, row);
-      }
-      if (yearTrophies) {
-        existingByYear.set(yearTrophies.ano, yearTrophies);
-      }
+      let previousTotal = 0;
+      let previousSteam = 0;
+      let previousPsn = 0;
 
       const mergedYearsData = (result.yearsData || []).map((entry) => {
         const prev = existingByYear.get(entry.ano);
+        previousSteam += prev?.steam ?? 0;
+        previousPsn += prev?.psn ?? 0;
+        previousTotal += prev?.total ?? 0;
+
         const steam = result.steamSynced ? entry.steam : (prev?.steam ?? 0);
         const psn = result.psnSynced ? entry.psn : (prev?.psn ?? 0);
         return {
@@ -368,6 +456,8 @@ function Dashboard() {
         psn: entry.psn,
       }));
 
+      const nowIso = new Date().toISOString();
+
       if (rowsToUpsert.length > 0) {
         const { error: upsertError } = await supabase
           .from("trofeus_anuais")
@@ -381,7 +471,7 @@ function Dashboard() {
               total: entry.total,
               steam: entry.steam,
               psn: entry.psn,
-              updated_at: new Date().toISOString(),
+              updated_at: nowIso,
             };
           }
           await supabase.auth.updateUser({ data: metaUpdates });
@@ -390,31 +480,74 @@ function Dashboard() {
 
       const mergedSteam = mergedYearsData.reduce((acc, r) => acc + r.steam, 0);
       const mergedPsn = mergedYearsData.reduce((acc, r) => acc + r.psn, 0);
+      const mergedTotal = mergedSteam + mergedPsn;
 
       return {
         ...result,
         steam: mergedSteam,
         psn: mergedPsn,
-        total: mergedSteam + mergedPsn,
+        total: mergedTotal,
         yearsData: mergedYearsData,
+        updatedAt: nowIso,
         isSyncAll,
+        forceFullHistory,
+        platforms,
+        deltaTotal: mergedTotal - previousTotal,
+        deltaSteam: mergedSteam - previousSteam,
+        deltaPsn: mergedPsn - previousPsn,
         saved: true,
       };
     },
     onSuccess: (res) => {
       if (res.saved) {
-        queryClient.invalidateQueries({ queryKey: ["annual-trophies"] });
-        const label = res.isSyncAll ? `2015–${anoAtual}` : String(res.ano);
-        const keptNote = !res.psnSynced
-          ? " · PSN mantido"
-          : !res.steamSynced
-            ? " · Steam mantido"
-            : "";
+        const updatedAt = res.updatedAt ?? new Date().toISOString();
+        // Atualiza o cache do React Query imediatamente para alinhar Card + Gráfico em 0ms
+        const nextMap = new Map<number, AnnualTrophies>();
+        for (const row of allTrophies) {
+          nextMap.set(row.ano, row);
+        }
+        for (const entry of res.yearsData) {
+          const updatedRow: AnnualTrophies = {
+            ano: entry.ano,
+            steam: entry.steam,
+            psn: entry.psn,
+            total: entry.total,
+            updated_at: updatedAt,
+          };
+          nextMap.set(entry.ano, updatedRow);
+          queryClient.setQueryData(["annual-trophies", entry.ano], updatedRow);
+        }
+        const nextAll = Array.from(nextMap.values()).sort((a, b) => b.ano - a.ano);
+        queryClient.setQueryData(["annual-trophies", "all"], nextAll);
+        queryClient.invalidateQueries({
+          queryKey: ["annual-trophies"],
+          refetchType: "all",
+        });
+
+        const secs = (res.diagnostics.durationMs / 1000)
+          .toFixed(1)
+          .replace(".", ",");
+        const syncedYears = res.yearsData.map((y) => y.ano);
+        const label = res.forceFullHistory
+          ? `2015–${anoAtual}`
+          : syncedYears.length > 1
+            ? `${Math.min(...syncedYears)}–${Math.max(...syncedYears)}`
+            : String(syncedYears[0] ?? res.ano);
+
+        const deltaMsg =
+          res.deltaTotal > 0
+            ? `+${res.deltaTotal} ${res.deltaTotal === 1 ? "novo" : "novos"}`
+            : res.deltaTotal < 0
+              ? `${res.deltaTotal} na contagem`
+              : "tudo em dia";
+
         toast.success(
-          `Troféus (${label}) sincronizados! Total: ${res.total} (Steam: ${res.steam} · PSN: ${res.psn}${keptNote})`,
+          `Troféus (${label}) sincronizados em ${secs}s · ${deltaMsg} (Total: ${res.total} · Steam: ${res.steam} · PSN: ${res.psn})`,
         );
       } else {
-        toast.error("Não foi possível sincronizar os troféus. Os valores anteriores foram mantidos.");
+        toast.error(
+          "Não foi possível sincronizar os troféus. Os valores anteriores foram mantidos.",
+        );
       }
       if (res.warnings.length > 0) {
         res.warnings.forEach((w) => toast.warning(w));
@@ -727,48 +860,146 @@ function Dashboard() {
           </div>
 
           {/* Card 3: Troféus Conquistados */}
-          <div className="relative overflow-hidden rounded-xl border border-amber-500/30 bg-gradient-to-br from-[#292218] via-surface to-surface p-6 shadow-lg">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-400">
-                  <Award className="h-4 w-4" />
-                  Troféus ({selectedYear === "All" ? "Acumulado" : selectedYear})
+          <div className="relative flex flex-col justify-between overflow-hidden rounded-xl border border-amber-500/30 bg-gradient-to-br from-[#292218] via-surface to-surface p-6 shadow-lg">
+            <div>
+              <div className="flex items-start justify-between gap-2">
+                <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-400">
+                  <Award className="h-4 w-4 shrink-0" />
+                  <span className="truncate">
+                    Troféus ({selectedYear === "All" ? "Acumulado" : selectedYear})
+                  </span>
                 </span>
-                {isLoadingTrophies ? (
-                  <div className="mt-3 flex items-baseline gap-3">
-                    <Skeleton className="h-12 w-24" />
-                    <Skeleton className="h-4 w-20" />
-                  </div>
-                ) : (
-                  <div className="mt-3 flex items-baseline gap-3">
+
+                <div className="-mt-1 inline-flex shrink-0 items-center rounded-lg border border-amber-500/30 bg-amber-500/10">
+                  <button
+                    type="button"
+                    onClick={() => syncTrophiesMutation.mutate({})}
+                    disabled={syncTrophiesMutation.isPending}
+                    title={
+                      selectedYear === "All"
+                        ? `Sync inteligente: atualiza ${anoAtual} e anos faltantes sem re-varrer anos já fechados`
+                        : `Sincronizar troféus de ${targetSyncYear} (Steam + PSN)`
+                    }
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-l-lg px-2.5 py-1.5 text-xs font-semibold text-amber-300 transition-colors hover:bg-amber-500/20 disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 shrink-0 ${syncTrophiesMutation.isPending ? "animate-spin" : ""}`}
+                    />
+                    {syncTrophiesMutation.isPending
+                      ? activeSyncLabel
+                      : selectedYear === "All"
+                        ? "Sync Rápido"
+                        : `Sync ${targetSyncYear}`}
+                  </button>
+
+                  <Popover open={syncMenuOpen} onOpenChange={setSyncMenuOpen}>
+                    <PopoverTrigger asChild>
+                      <button
+                        type="button"
+                        disabled={syncTrophiesMutation.isPending}
+                        title="Mais opções de sincronização"
+                        className="inline-flex items-center justify-center rounded-r-lg border-l border-amber-500/25 px-1.5 py-1.5 text-amber-300 transition-colors hover:bg-amber-500/20 disabled:opacity-50 cursor-pointer"
+                      >
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="end"
+                      className="w-60 border-border bg-[#12121B] p-1.5 text-foreground shadow-2xl"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSyncMenuOpen(false);
+                          syncTrophiesMutation.mutate({
+                            platforms: ["steam", "psn"],
+                          });
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors hover:bg-surface-2 cursor-pointer"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5 text-amber-400" />
+                        <span>
+                          Steam + PSN (
+                          {selectedYear === "All" ? `${anoAtual} / faltantes` : targetSyncYear})
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSyncMenuOpen(false);
+                          syncTrophiesMutation.mutate({ platforms: ["steam"] });
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors hover:bg-surface-2 cursor-pointer"
+                      >
+                        <SteamIcon className="h-3.5 w-3.5 text-sky-300" />
+                        <span>
+                          Sincronizar só Steam (
+                          {selectedYear === "All" ? anoAtual : targetSyncYear})
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSyncMenuOpen(false);
+                          syncTrophiesMutation.mutate({ platforms: ["psn"] });
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors hover:bg-surface-2 cursor-pointer"
+                      >
+                        <PlayStationIcon className="h-3.5 w-3.5 text-[#4ca3ff]" />
+                        <span>
+                          Sincronizar só PSN (
+                          {selectedYear === "All" ? anoAtual : targetSyncYear})
+                        </span>
+                      </button>
+
+                      <div className="my-1 border-t border-border/70" />
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSyncMenuOpen(false);
+                          syncTrophiesMutation.mutate({
+                            platforms: ["steam", "psn"],
+                            forceFullHistory: true,
+                          });
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground cursor-pointer"
+                      >
+                        <History className="h-3.5 w-3.5 text-primary" />
+                        <span>Re-sincronizar tudo (2015–{anoAtual})</span>
+                      </button>
+                    </PopoverContent>
+                  </Popover>
+                </div>
+              </div>
+
+              {isLoadingTrophies ? (
+                <div className="mt-3 flex items-baseline gap-3">
+                  <Skeleton className="h-12 w-24" />
+                  <Skeleton className="h-4 w-20" />
+                </div>
+              ) : (
+                <div className="mt-3 flex items-baseline justify-between gap-2">
+                  <div className="flex items-baseline gap-2.5">
                     <span className="font-display text-5xl font-bold tabular-nums text-amber-400">
                       {displayedTrophies?.total ?? "—"}
                     </span>
-                    <span className="text-xs text-muted-foreground">Steam + PSN</span>
+                    <span className="whitespace-nowrap text-xs text-muted-foreground">
+                      Steam + PSN
+                    </span>
                   </div>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => syncTrophiesMutation.mutate()}
-                disabled={syncTrophiesMutation.isPending}
-                title={
-                  selectedYear === "All"
-                    ? `Sincronizar todos os anos (2015–${anoAtual}) de uma vez`
-                    : `Sincronizar troféus de ${targetSyncYear} (Steam + PSN)`
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-300 transition-colors hover:bg-amber-500/20 disabled:opacity-50 cursor-pointer shrink-0"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${syncTrophiesMutation.isPending ? "animate-spin" : ""}`}
-                />
-                {syncTrophiesMutation.isPending
-                  ? "Sincronizando…"
-                  : selectedYear === "All"
-                    ? "Sync Todos"
-                    : `Sync ${targetSyncYear}`}
-              </button>
+                  {lastSyncText && (
+                    <span
+                      className="truncate text-[11px] text-muted-foreground/75"
+                      title={lastSyncText}
+                    >
+                      {lastSyncText}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="mt-6 grid grid-cols-2 gap-2 border-t border-white/10 pt-4 text-xs">
